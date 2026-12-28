@@ -282,7 +282,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $verified = $this->api_request($lookup_endpoint, array(), 'GET');
         if (is_wp_error($verified)) return array('success' => false, 'error' => $verified->get_error_message());
         $original = $verified['data'] ?? array();
-        if ('success' !== ($original['status'] ?? '') || 'NGN' !== strtoupper((string)($original['currency'] ?? ''))) {
+        if (!in_array(strtolower((string)($original['status'] ?? '')), array('success', 'reversed'), true) || 'NGN' !== strtoupper((string)($original['currency'] ?? ''))) {
             return array('success' => false, 'error' => __('Only verified successful NGN transactions can be refunded.', 'gabata-wpss-extensions'));
         }
 
