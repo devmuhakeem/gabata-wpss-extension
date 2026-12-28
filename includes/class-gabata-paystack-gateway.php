@@ -150,7 +150,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Invalid Paystack transaction identifier.', 'gabata-wpss-extensions'));
         }
 
-        $verified = $this->api_request('transaction/verify/' . rawurlencode($transaction_id), array(), 'GET');
+        // WPSS stores Paystack's numeric transaction ID from process_payment().
+        // Paystack's verify endpoint accepts references only; numeric IDs must use
+        // GET /transaction/{id}. Both endpoints return the same transaction shape.
+        $lookup_endpoint = ctype_digit($transaction_id)
+            ? 'transaction/' . rawurlencode($transaction_id)
+            : 'transaction/verify/' . rawurlencode($transaction_id);
+        $verified = $this->api_request($lookup_endpoint, array(), 'GET');
         if (is_wp_error($verified)) return array('success' => false, 'error' => $verified->get_error_message());
         $original = $verified['data'] ?? array();
         if ('success' !== ($original['status'] ?? '') || 'NGN' !== strtoupper((string)($original['currency'] ?? ''))) {
