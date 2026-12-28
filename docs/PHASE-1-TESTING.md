@@ -20,7 +20,8 @@
 | Extension activated with WP Sell Services 2.1.0 | Paystack appears in the payment method registry |
 | Gateway disabled | Paystack cannot be selected |
 | Missing test secret | Gateway remains unavailable; no API call |
-| NGN checkout | Server creates a Paystack hosted authorization URL |
+| NGN browser checkout | Standard WPSS checkout AJAX handler creates a Paystack hosted authorization URL and redirects the buyer |
+| NGN REST checkout | Server creates a Paystack hosted authorization URL |
 | Unsupported currency | Checkout initialization is refused before contacting Paystack |
 | Successful transaction | Server verifies the reference with Paystack and WPSS settles the original server-priced intent |
 | Browser return without successful charge | No order is marked paid |
