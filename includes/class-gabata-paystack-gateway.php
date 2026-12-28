@@ -449,14 +449,16 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? ''));
         $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
 
-        $stored = PaystackRefundStore::update_for_event(
-            $transaction_reference,
-            $amount_minor,
-            $environment,
-            $status,
-            $event_reference,
-            $paystack_refund_id
-        );
+        if (in_array($status, array('pending', 'processing', 'needs-attention', 'failed'), true)) {
+            PaystackRefundStore::update_for_event(
+                $transaction_reference,
+                $amount_minor,
+                $environment,
+                $status,
+                $event_reference,
+                $paystack_refund_id
+            );
+        }
 
         if (in_array($status, array('pending', 'processing'), true)) {
             wpss_log(sprintf('Paystack refund for transaction %s is %s; WP Sell Services will not mark the order refunded until processing completes.', $transaction_reference, $status), 'info');
@@ -488,6 +490,15 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
         }
 
+        $stored = PaystackRefundStore::update_for_event(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            'processed',
+            $event_reference,
+            $paystack_refund_id
+        );
+
         $refund_id = '' !== $event_reference
             ? $event_reference
             : (string)($stored['refund_reference'] ?? '');
@@ -496,15 +507,6 @@ final class PaystackGateway extends AbstractPaymentGateway {
             // refund_reference; WPSS also deduplicates this identifier per order.
             $refund_id = 'gabata_evt_' . substr(hash('sha256', $transaction_reference . '|' . $amount_minor . '|' . wp_json_encode($data)), 0, 32);
         }
-
-        PaystackRefundStore::update_for_event(
-            $transaction_reference,
-            $amount_minor,
-            $environment,
-            'processed',
-            $refund_id,
-            $paystack_refund_id
-        );
 
         do_action(
             'wpss_gateway_refund_received',
