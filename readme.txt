@@ -4,7 +4,7 @@ Tags: wp-sell-services, paystack, payments
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.2.0
 License: GPL-2.0-or-later
 
 A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
@@ -22,14 +22,14 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * Server-side transaction verification before WPSS settlement.
 * HMAC-SHA512 webhook signature validation.
 * WPSS CheckoutIntentService::settle_from_metadata() for idempotent, amount/currency/buyer-checked settlement.
-* Refund API integration is not enabled in 0.1.0.
+* Full and partial refund requests are tracked persistently. Pending/processing requests do not mark WPSS orders refunded; only the refund.processed webhook completes the order refund.
 
 == Setup ==
 1. Activate WP Sell Services 2.1.0.
 2. Upload and activate this extension.
 3. Open WP Sell Services → Settings → Payments and configure Paystack.
 4. Start with Test mode and a Paystack test secret key.
-5. Add the displayed webhook URL in Paystack and subscribe to charge.success.
+5. Add the displayed webhook URL in Paystack and subscribe to charge.success and refund.pending, refund.processing, refund.needs-attention, refund.failed, and refund.processed.
 6. Complete docs/PHASE-1-TESTING.md before switching to live credentials.
 
 == Security notes ==
@@ -38,3 +38,4 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * Payment metadata originates from the server-priced WPSS checkout intent.
 * A browser return is not proof of payment; the plugin verifies the transaction directly with Paystack.
 * Webhooks require a valid Paystack HMAC-SHA512 signature.
+* Refund references and statuses are stored in a dedicated extension-owned table to prevent duplicate refund submissions.
