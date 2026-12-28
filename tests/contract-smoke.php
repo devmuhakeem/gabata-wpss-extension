@@ -43,7 +43,7 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
     $class = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
     if (!$class->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
-    foreach (array('init', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode') as $method) {
+    foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode') as $method) {
         if (!$class->hasMethod($method)) throw new \RuntimeException('Missing method: ' . $method);
     }
     echo "PASS: Paystack gateway satisfies the WPSS 2.1.0 interface contract.\n";
