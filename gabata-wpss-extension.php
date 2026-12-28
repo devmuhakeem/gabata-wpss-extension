@@ -9,24 +9,38 @@
  * Text Domain: gabata-wpss-extensions
  */
 defined( 'ABSPATH' ) || exit;
+
 define( 'GABATA_WPSS_EXT_VERSION', '0.1.0' );
 define( 'GABATA_WPSS_EXT_FILE', __FILE__ );
 define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
+/**
+ * Register before WP Sell Services builds its gateway list, but defer class
+ * detection and loading until its filter is actually applied. WPSS may not
+ * have registered its autoloader/classes at plugins_loaded priority 5.
+ */
 add_action( 'plugins_loaded', static function (): void {
-    if ( ! class_exists( '\\WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway' ) || ! interface_exists( '\\WPSellServices\\Integrations\\Contracts\\PaymentGatewayInterface' ) ) {
-        add_action( 'admin_notices', static function (): void {
-            if ( current_user_can( 'activate_plugins' ) ) {
-                echo '<div class="notice notice-warning"><p>' . esc_html__( 'GABATA WP Sell Services Extensions requires WP Sell Services 2.1.0 or compatible. The Paystack gateway has not been loaded.', 'gabata-wpss-extensions' ) . '</p></div>';
-            }
-        } );
-        return;
-    }
-    require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
     add_filter( 'wpss_payment_gateways', static function ( array $gateways ): array {
-        $gateway = new \GABATA\WPSS\Gateways\PaystackGateway();
+        $abstract = '\\WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway';
+        $contract = '\\WPSellServices\\Integrations\\Contracts\\PaymentGatewayInterface';
+
+        if ( ! class_exists( $abstract ) || ! interface_exists( $contract ) ) {
+            add_action( 'admin_notices', static function (): void {
+                if ( current_user_can( 'activate_plugins' ) ) {
+                    echo '<div class="notice notice-warning"><p>' .
+                        esc_html__( 'GABATA WP Sell Services Extensions could not find the WP Sell Services gateway API when the gateway list was built. Confirm WP Sell Services 2.1.0 is active and its gateway API is loaded.', 'gabata-wpss-extensions' ) .
+                        '</p></div>';
+                }
+            } );
+            return $gateways;
+        }
+
+        require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
+
+        $gateway = new \\GABATA\\WPSS\\Gateways\\PaystackGateway();
         $gateway->init();
         $gateways['paystack'] = $gateway;
+
         return $gateways;
     }, 20 );
 }, 5 );
