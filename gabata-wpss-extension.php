@@ -37,7 +37,7 @@ add_action( 'plugins_loaded', static function (): void {
 
         require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
 
-        $gateway = new \\GABATA\\WPSS\\Gateways\\PaystackGateway();
+        $gateway = new \GABATA\WPSS\Gateways\PaystackGateway();
         $gateway->init();
         $gateways['paystack'] = $gateway;
 
