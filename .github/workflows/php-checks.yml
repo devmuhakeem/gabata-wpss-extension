@@ -1,0 +1,27 @@
+name: PHP checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php-version: ['8.1', '8.4']
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+      - name: Check PHP syntax
+        run: |
+          php -l gabata-wpss-extension.php
+          php -l includes/class-gabata-paystack-gateway.php
+          php -l tests/contract-smoke.php
+      - name: Run WPSS gateway contract smoke test
+        run: php tests/contract-smoke.php
