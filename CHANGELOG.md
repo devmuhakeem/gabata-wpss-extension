@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — Asynchronous refund lifecycle correction
+
+- Added a dedicated database table for persistent Paystack refund attempts, references, environment, amount, and lifecycle status.
+- Pending and processing refund requests no longer return success to WP Sell Services; orders are not marked refunded until Paystack confirms completion.
+- Added transaction-level locking and active-refund checks to prevent duplicate refund submissions from repeated admin retries.
+- Added recovery by the unique Paystack refund reference when a create-refund request has an uncertain HTTP outcome.
+- Reconciles only `refund.processed` as a completed refund through WP Sell Services' existing rail-refund workflow.
+- Tracks pending, processing, failed, and needs-attention lifecycle events.
+- Accepts Paystack's `reversed` transaction status when verifying a processed refund or a later partial refund.
+- Updated the webhook setup instructions to include all refund lifecycle events.
+
 ## 0.1.0 — Phase 1 development baseline
 
 - Added standalone extension plugin bootstrap.
@@ -10,7 +21,6 @@
 - Added full and partial Paystack refund requests after independently verifying the original successful transaction.
 - Added automatic full-refund requests when a verified payment cannot be settled to a valid WPSS checkout, using WPSS's unsettled-transaction lock and a stable Paystack refund reference.
 - Added handling for Paystack refund lifecycle webhooks; processed refunds are reconciled through WPSS's gateway-refund event.
-- Refund requests are asynchronous. Pending/processing means Paystack accepted the request, not that the customer's bank has completed the refund. Failed or needs-attention states are logged for administrator follow-up.
 - Limited initial currency support to NGN.
 - Added a WP Sell Services 2.1.0 gateway contract smoke test.
 - Documented staging test requirements and known limitations.
