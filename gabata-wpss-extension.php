@@ -2,7 +2,7 @@
 /**
  * Plugin Name: GABATA – WP Sell Services Extensions
  * Description: Additional payment integrations for WP Sell Services, beginning with Paystack.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Requires at least: 6.9
  * Requires PHP: 8.1
  * Author: GABATA
@@ -10,7 +10,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'GABATA_WPSS_EXT_VERSION', '0.1.0' );
+define( 'GABATA_WPSS_EXT_VERSION', '0.2.0' );
 define( 'GABATA_WPSS_EXT_FILE', __FILE__ );
 define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
