@@ -4,11 +4,11 @@ A separate extension plugin for WP Sell Services 2.1.0. The original WP Sell Ser
 
 ## Phase roadmap
 
-- **Phase 1:** extension foundation and Paystack hosted checkout (NGN), signed webhook verification, WPSS settlement integration, and Paystack refund support.
+- **Phase 1:** extension foundation and Paystack hosted checkout (NGN), signed webhook verification, WPSS settlement integration, and asynchronous Paystack refund lifecycle tracking.
 - **Phase 2:** end-to-end staging validation, webhook replay/idempotency, failure handling, refund lifecycle verification, and production hardening.
 - **Phase 3:** Flutterwave, Monnify, and AlatPay integrations.
 - **Phase 4:** additional integrations and production hardening.
 
-The first release is development-only. Do not enable live payments until the staging checklist passes.
+The current development release is 0.2.0 and remains staging-only. Pending/processing refunds are not treated as completed; only Paystack's refund.processed webhook completes WPSS reconciliation. Do not enable live payments until the staging checklist passes.
 
 See readme.txt, CHANGELOG.md, and docs/PHASE-1-TESTING.md.
