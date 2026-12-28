@@ -235,6 +235,16 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return $result;
         }
 
+        $refund_state_key = 'gabata_paystack_unsettled_' . md5($transaction_id);
+        if (get_transient($refund_state_key)) {
+            return array(
+                'success' => true,
+                'refunded' => true,
+                'refund_status' => 'pending',
+                'message' => __('An automatic refund request for this payment was already accepted by Paystack.', 'gabata-wpss-extensions'),
+            );
+        }
+
         $refund_result = null;
         $refund_succeeded = false;
         $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
@@ -249,6 +259,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
                     $refund_reference
                 );
                 $refund_succeeded = !empty($refund_result['success']);
+                if ($refund_succeeded) {
+                    set_transient('gabata_paystack_unsettled_' . md5($transaction_id), 1, WEEK_IN_SECONDS);
+                }
                 return $refund_succeeded;
             }
         );
