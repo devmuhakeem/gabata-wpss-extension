@@ -41,6 +41,7 @@ namespace WPSellServices\Integrations\Gateways {
 }
 namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
+    require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
     $class = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
     if (!$class->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
