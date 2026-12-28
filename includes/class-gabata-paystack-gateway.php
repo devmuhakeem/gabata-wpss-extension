@@ -186,16 +186,19 @@ final class PaystackGateway extends AbstractPaymentGateway {
             }
 
             $refund_result = $this->request_refund($transaction_id, $amount, $reason, $refund_reference);
-            if (is_wp_error($refund_result)) {
+            if (is_wp_error($refund_result) || (empty($refund_result['success']) && empty($refund_result['status']))) {
+                $original_error = is_wp_error($refund_result)
+                    ? $refund_result->get_error_message()
+                    : (string)($refund_result['error'] ?? __('Paystack did not confirm the refund request.', 'gabata-wpss-extensions'));
                 $found = $this->fetch_refund_by_reference($refund_reference);
                 if (is_wp_error($found)) {
                     // The request outcome is unknown. Keep the attempt active so
                     // Retry cannot issue a second refund while Paystack is checked.
-                    return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => __('Paystack’s response could not be confirmed. The attempt is held safely to prevent a duplicate refund. Check Paystack before taking further action.', 'gabata-wpss-extensions'));
+                    return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => sprintf(__('Paystack’s response could not be confirmed (%s). The attempt is held safely to prevent a duplicate refund. Check Paystack before taking further action.', 'gabata-wpss-extensions'), $original_error));
                 }
                 if (null === $found) {
                     PaystackRefundStore::update($refund_reference, $environment, 'failed');
-                    return array('success' => false, 'status' => 'failed', 'error' => $refund_result->get_error_message());
+                    return array('success' => false, 'status' => 'failed', 'error' => $original_error);
                 }
                 $refund_result = array(
                     'success' => true,
@@ -437,7 +440,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Refund webhook is missing its transaction reference.', 'gabata-wpss-extensions'));
         }
 
-        $status = strtolower((string)($data['status'] ?? str_replace('refund.', '', $event)));
+        $status = 0 === strpos($event, 'refund.') ? strtolower(substr($event, 7)) : strtolower((string)($data['status'] ?? ''));
         $currency = strtoupper((string)($data['currency'] ?? ''));
         $amount_minor = (int)($data['amount'] ?? 0);
         $environment = in_array((string)($data['domain'] ?? ''), array('test', 'live'), true)
@@ -481,7 +484,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => $verified->get_error_message());
         }
         $transaction = $verified['data'] ?? array();
-        if (empty($transaction['id']) || 'success' !== ($transaction['status'] ?? '') || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
+        if (empty($transaction['id']) || !in_array(strtolower((string)($transaction['status'] ?? '')), array('success', 'reversed'), true) || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
             return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
         }
 
