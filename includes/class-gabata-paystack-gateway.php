@@ -197,8 +197,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
                     return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => sprintf(__('Paystack’s response could not be confirmed (%s). The attempt is held safely to prevent a duplicate refund. Check Paystack before taking further action.', 'gabata-wpss-extensions'), $original_error));
                 }
                 if (null === $found) {
-                    PaystackRefundStore::update($refund_reference, $environment, 'failed');
-                    return array('success' => false, 'status' => 'failed', 'error' => $original_error);
+                    // The create request may have reached Paystack even when its
+                    // lookup has not become visible yet. Keep this attempt locked
+                    // rather than risking a second payout to the same customer.
+                    return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => sprintf(__('The refund outcome is still unknown (%s). The attempt remains locked against duplicate submission; check Paystack before retrying.', 'gabata-wpss-extensions'), $original_error));
                 }
                 $refund_result = array(
                     'success' => true,
@@ -524,7 +526,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
     public function handle_webhook_callback(): void {
         $raw = file_get_contents('php://input');
-        $signature = (string)($_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
+        $signature = (string)($_SERVER['HTTP_PAYSTACK_SIGNATURE'] ?? $_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
         $secret = $this->secret_key();
         if ('' === $secret || '' === $signature || !is_string($raw) || !hash_equals(hash_hmac('sha512', $raw, $secret), $signature)) {
             status_header(401); exit;
