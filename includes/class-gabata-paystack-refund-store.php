@@ -49,7 +49,10 @@ final class PaystackRefundStore {
             KEY transaction_reference (environment,transaction_reference)
         ) {$charset};";
         dbDelta($sql);
-        update_option(self::OPTION, self::SCHEMA_VERSION, false);
+        $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+        if ($exists === $table) {
+            update_option(self::OPTION, self::SCHEMA_VERSION, false);
+        }
     }
 
     public static function acquire_transaction_lock(string $transaction_id, string $environment): bool {
@@ -117,15 +120,20 @@ final class PaystackRefundStore {
 
     public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = ''): bool {
         global $wpdb;
+        $fields = array(
+            'status' => sanitize_key($status),
+            'updated_at' => current_time('mysql', true),
+        );
+        $formats = array('%s', '%s');
+        if ('' !== $paystack_refund_id) {
+            $fields['paystack_refund_id'] = sanitize_text_field($paystack_refund_id);
+            $formats[] = '%s';
+        }
         $result = $wpdb->update(
             self::table(),
-            array(
-                'status' => sanitize_key($status),
-                'paystack_refund_id' => sanitize_text_field($paystack_refund_id),
-                'updated_at' => current_time('mysql', true),
-            ),
+            $fields,
             array('refund_reference' => $refund_reference, 'environment' => $environment),
-            array('%s','%s','%s'),
+            $formats,
             array('%s','%s')
         );
         return false !== $result;
