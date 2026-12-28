@@ -37,6 +37,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         add_action('wpss_gateway_settings_paystack', array($this, 'render_settings_fields'));
         add_action('wpss_payment_callback_paystack', array($this, 'handle_webhook_callback'));
         add_action('template_redirect', array($this, 'handle_return'), 1);
+        add_action('wp_ajax_wpss_paystack_process_payment', array($this, 'ajax_process_payment'));
     }
 
     public function get_settings_fields(): array {
@@ -195,7 +196,33 @@ final class PaystackGateway extends AbstractPaymentGateway {
         return array('title' => $this->get_name(), 'description' => $this->get_description(), 'option_group' => self::OPTION, 'order' => 30, 'test_mode' => $this->is_test_mode());
     }
 
-    public function render_payment_form(float $amount, string $currency, int $order_id): string { return ''; }
+    public function render_payment_form(float $amount, string $currency, int $order_id): string {
+        if (!$this->is_enabled() || !$this->supports_currency($currency)) return '';
+        return '<div class="wpss-paystack-payment"><p>' . esc_html__('You will be redirected to Paystack to complete your payment securely.', 'gabata-wpss-extensions') . '</p><input type="hidden" name="wpss_paystack_nonce" value="' . esc_attr(wp_create_nonce('wpss_paystack_payment')) . '"></div>';
+    }
+
+    /** Start hosted checkout from the standard WPSS website checkout form. */
+    public function ajax_process_payment(): void {
+        $nonce = sanitize_text_field(wp_unslash($_POST['nonce'] ?? ''));
+        if (!wp_verify_nonce($nonce, 'wpss_paystack_payment') && !wp_verify_nonce($nonce, 'wpss_checkout')) {
+            wp_send_json_error(array('message' => __('Security check failed.', 'gabata-wpss-extensions')));
+        }
+        if (!is_user_logged_in()) {
+            wp_send_json_error(array('message' => __('Please sign in to continue.', 'gabata-wpss-extensions')));
+        }
+        wpss_gateway_require_enabled($this);
+        if (function_exists('wpss_save_billing_from_request')) wpss_save_billing_from_request($_POST);
+        $request = CheckoutIntentService::request_from_post($_POST);
+        $intent = (new CheckoutIntentService())->resolve($request, get_current_user_id());
+        if (is_wp_error($intent)) {
+            wp_send_json_error(array('message' => $intent->get_error_message()));
+        }
+        $payment = $this->create_payment($intent->amount, $intent->currency, $intent->metadata);
+        if (empty($payment['success']) || empty($payment['authorization_url'])) {
+            wp_send_json_error(array('message' => $payment['error'] ?? __('Could not start Paystack checkout.', 'gabata-wpss-extensions')));
+        }
+        wp_send_json_success(array('redirect_url' => $payment['authorization_url']));
+    }
 
     private function secret_key(): string {
         $field = $this->is_test_mode() ? 'test_secret_key' : 'live_secret_key';
