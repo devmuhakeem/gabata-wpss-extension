@@ -50,7 +50,7 @@ namespace {
     }
 
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
-    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'create', 'update', 'update_for_event') as $method) {
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
     }
 
