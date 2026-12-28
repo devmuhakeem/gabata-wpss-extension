@@ -130,22 +130,200 @@ final class PaystackGateway extends AbstractPaymentGateway {
         );
     }
 
+    /**
+     * Initiate a full or partial Paystack refund.
+     *
+     * Paystack queues refunds asynchronously. A successful API response means
+     * the request was accepted, not that the customer's bank has completed it.
+     */
     public function process_refund(string $transaction_id, ?float $amount = null, string $reason = ''): array {
-        return array('success' => false, 'error' => __('Refunds are not implemented in this release. Use Paystack Dashboard and reconcile the refund manually.', 'gabata-wpss-extensions'));
+        return $this->request_refund($transaction_id, $amount, $reason);
+    }
+
+    /**
+     * Create a refund after verifying the original successful transaction.
+     * A supplied reference makes automatic unsettled-payment refunds safe to retry.
+     */
+    private function request_refund(string $transaction_id, ?float $amount, string $reason, string $refund_reference = ''): array {
+        $transaction_id = trim($transaction_id);
+        if ('' === $transaction_id || !preg_match('/^(?:[0-9]+|gabata_[a-f0-9-]{36})$/i', $transaction_id)) {
+            return array('success' => false, 'error' => __('Invalid Paystack transaction identifier.', 'gabata-wpss-extensions'));
+        }
+
+        $verified = $this->api_request('transaction/verify/' . rawurlencode($transaction_id), array(), 'GET');
+        if (is_wp_error($verified)) return array('success' => false, 'error' => $verified->get_error_message());
+        $original = $verified['data'] ?? array();
+        if ('success' !== ($original['status'] ?? '') || 'NGN' !== strtoupper((string)($original['currency'] ?? ''))) {
+            return array('success' => false, 'error' => __('Only verified successful NGN transactions can be refunded.', 'gabata-wpss-extensions'));
+        }
+
+        $original_minor = (int)($original['amount'] ?? 0);
+        if ($original_minor <= 0) return array('success' => false, 'error' => __('Paystack returned an invalid original transaction amount.', 'gabata-wpss-extensions'));
+
+        $payload = array(
+            'transaction' => (string)($original['id'] ?? $transaction_id),
+            'currency' => 'NGN',
+        );
+
+        if (null !== $amount) {
+            $refund_minor = (int)round($amount * 100);
+            if ($refund_minor <= 0 || $refund_minor > $original_minor) {
+                return array('success' => false, 'error' => __('Refund amount must be greater than zero and cannot exceed the original payment.', 'gabata-wpss-extensions'));
+            }
+            $payload['amount'] = $refund_minor;
+        }
+
+        $reason = sanitize_text_field($reason);
+        if ('' !== $reason) {
+            $payload['customer_note'] = substr($reason, 0, 255);
+            $payload['merchant_note'] = substr('GABATA WPSS: ' . $reason, 0, 255);
+        }
+
+        if ('' !== $refund_reference) {
+            $payload['reference'] = $refund_reference;
+        }
+
+        $response = $this->api_request('refund', $payload);
+        if (is_wp_error($response)) return array('success' => false, 'error' => $response->get_error_message());
+
+        $refund = $response['data'] ?? array();
+        $status = strtolower((string)($refund['status'] ?? 'pending'));
+        if (!in_array($status, array('pending', 'processing', 'needs-attention', 'processed'), true)) {
+            return array(
+                'success' => false,
+                'error' => sprintf(__('Paystack did not accept the refund request (status: %s).', 'gabata-wpss-extensions'), $status),
+                'status' => $status,
+            );
+        }
+
+        return array(
+            'success' => true,
+            'manual' => false,
+            'refund_id' => (string)($refund['id'] ?? $refund['reference'] ?? ''),
+            'transaction_id' => (string)($refund['id'] ?? $refund['reference'] ?? ''),
+            'status' => $status,
+            'message' => (string)($response['message'] ?? __('Refund request accepted by Paystack.', 'gabata-wpss-extensions')),
+            'amount' => (float)((int)($refund['amount'] ?? ($payload['amount'] ?? $original_minor))) / 100,
+            'currency' => 'NGN',
+        );
+    }
+
+    /**
+     * Settle a verified payment, or safely refund it if WPSS refuses settlement.
+     * WPSS's refund_unsettled lock prevents refunding a charge that already paid
+     * an order and prevents a late webhook from settling a refunded charge.
+     */
+    private function settle_or_refund(array $verified): array {
+        $transaction_id = (string)($verified['transaction_id'] ?? '');
+        $metadata = (array)($verified['metadata'] ?? array());
+        $buyer_id = (int)($metadata['customer_id'] ?? 0);
+        if ('' === $transaction_id || $buyer_id <= 0) {
+            return array('success' => false, 'error' => __('Verified payment is missing its WPSS transaction or buyer details.', 'gabata-wpss-extensions'));
+        }
+
+        $service = new CheckoutIntentService();
+        $result = $service->settle_from_metadata(
+            self::ID,
+            $transaction_id,
+            (float)$verified['amount'],
+            (string)$verified['currency'],
+            $metadata,
+            $buyer_id
+        );
+
+        if (!empty($result['success']) || CheckoutIntentService::PAYMENT_NOT_YOURS === ($result['code'] ?? '')) {
+            return $result;
+        }
+
+        $refund_result = null;
+        $refund_succeeded = false;
+        $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
+        $service->refund_unsettled(
+            self::ID,
+            $transaction_id,
+            function () use ($transaction_id, &$refund_result, &$refund_succeeded, $refund_reference): bool {
+                $refund_result = $this->request_refund(
+                    $transaction_id,
+                    null,
+                    __('Automatic refund: verified payment could not be matched to a valid WP Sell Services checkout.', 'gabata-wpss-extensions'),
+                    $refund_reference
+                );
+                $refund_succeeded = !empty($refund_result['success']);
+                return $refund_succeeded;
+            }
+        );
+
+        if ($refund_succeeded) {
+            return array(
+                'success' => true,
+                'refunded' => true,
+                'refund_status' => (string)($refund_result['status'] ?? 'pending'),
+                'message' => __('Payment could not be matched to the checkout. Paystack accepted an automatic refund request.', 'gabata-wpss-extensions'),
+                'refund' => $refund_result,
+            );
+        }
+
+        wpss_log(
+            sprintf('Paystack transaction %s could not be settled and its automatic refund was not confirmed as accepted. Manual review is required. Settlement error: %s', $transaction_id, (string)($result['error'] ?? 'unknown')),
+            'error'
+        );
+
+        return array(
+            'success' => false,
+            'error' => __('Payment could not be matched to the checkout and the automatic refund request failed. Admin review is required.', 'gabata-wpss-extensions'),
+            'settlement_error' => (string)($result['error'] ?? ''),
+            'refund_error' => (string)($refund_result['error'] ?? ''),
+        );
     }
 
     public function handle_webhook(array $payload): array {
-        if ('charge.success' !== ($payload['event'] ?? '')) return array('success' => true, 'ignored' => true);
+        $event = (string)($payload['event'] ?? '');
+        if (0 === strpos($event, 'refund.')) {
+            return $this->handle_refund_webhook($event, (array)($payload['data'] ?? array()));
+        }
+        if ('charge.success' !== $event) return array('success' => true, 'ignored' => true);
+
         $verified = $this->process_payment((string)($payload['data']['reference'] ?? ''));
         if (empty($verified['success'])) return $verified;
-        return (new CheckoutIntentService())->settle_from_metadata(
-            self::ID,
-            (string)$verified['transaction_id'],
-            (float)$verified['amount'],
-            (string)$verified['currency'],
-            (array)$verified['metadata'],
-            (int)$verified['metadata']['customer_id']
-        );
+        return $this->settle_or_refund($verified);
+    }
+
+    /** Reconcile Paystack's asynchronous refund lifecycle with WPSS. */
+    private function handle_refund_webhook(string $event, array $data): array {
+        $reference = (string)($data['transaction_reference'] ?? '');
+        if ('' === $reference) {
+            wpss_log('Paystack refund webhook did not include transaction_reference.', 'warning');
+            return array('success' => false, 'error' => __('Refund webhook is missing its transaction reference.', 'gabata-wpss-extensions'));
+        }
+
+        $status = strtolower((string)($data['status'] ?? str_replace('refund.', '', $event)));
+        if ('refund.processed' === $event || 'processed' === $status) {
+            $verified = $this->api_request('transaction/verify/' . rawurlencode($reference), array(), 'GET');
+            if (is_wp_error($verified)) return array('success' => false, 'error' => $verified->get_error_message());
+            $transaction = $verified['data'] ?? array();
+            if (empty($transaction['id']) || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))) {
+                return array('success' => false, 'error' => __('Could not verify the original NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
+            }
+            $amount = (float)((int)($data['amount'] ?? 0)) / 100;
+            if ($amount > 0) {
+                do_action('wpss_gateway_refund_received', self::ID, (string)$transaction['id'], $amount, array(
+                    'refund_id' => (string)($data['refund_reference'] ?? ''),
+                    'currency' => 'NGN',
+                ));
+            }
+            return array('success' => true, 'message' => __('Processed Paystack refund reconciled.', 'gabata-wpss-extensions'));
+        }
+
+        if ('failed' === $status || 'needs-attention' === $status) {
+            wpss_log(
+                sprintf('Paystack refund for transaction %s entered status "%s". Admin follow-up is required.', $reference, $status),
+                'error'
+            );
+        } else {
+            wpss_log(sprintf('Paystack refund for transaction %s is %s.', $reference, $status), 'info');
+        }
+
+        return array('success' => true, 'message' => sprintf(__('Paystack refund status received: %s.', 'gabata-wpss-extensions'), $status));
     }
 
     public function handle_webhook_callback(): void {
@@ -167,10 +345,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $reference = sanitize_text_field(wp_unslash($_GET['wpss_paystack_return']));
         $verified = $this->process_payment($reference);
         if (!empty($verified['success'])) {
-            (new CheckoutIntentService())->settle_from_metadata(
-                self::ID, (string)$verified['transaction_id'], (float)$verified['amount'],
-                (string)$verified['currency'], (array)$verified['metadata'], (int)$verified['metadata']['customer_id']
-            );
+            $result = $this->settle_or_refund($verified);
+            if (empty($result['success'])) {
+                wpss_log('Paystack return could not settle payment: ' . (string)($result['error'] ?? 'unknown error'), 'error');
+            }
         }
         $orders_url = function_exists('wpss_get_dashboard_url') ? wpss_get_dashboard_url('orders') : '';
         wp_safe_redirect('' !== $orders_url ? $orders_url : home_url('/'));
@@ -188,8 +366,11 @@ final class PaystackGateway extends AbstractPaymentGateway {
         if (empty($verified['success'])) return new WP_Error('paystack_verification_failed', $verified['error'] ?? __('Could not verify Paystack payment.', 'gabata-wpss-extensions'), array('status' => 400));
         $meta = (array)$verified['metadata'];
         if ((int)($meta['customer_id'] ?? 0) !== get_current_user_id()) return new WP_Error('paystack_payment_not_yours', __('This payment does not belong to the current customer.', 'gabata-wpss-extensions'), array('status' => 403));
-        $result = (new CheckoutIntentService())->settle_from_metadata(self::ID, (string)$verified['transaction_id'], (float)$verified['amount'], (string)$verified['currency'], $meta, get_current_user_id());
+        $result = $this->settle_or_refund($verified);
         if (empty($result['success'])) return new WP_Error('paystack_settlement_failed', $result['error'] ?? __('Payment verified but settlement is pending.', 'gabata-wpss-extensions'), array('status' => 409));
+        if (!empty($result['refunded'])) {
+            return new WP_REST_Response(array('gateway' => self::ID, 'status' => 'refund_initiated', 'refund_status' => $result['refund_status'] ?? 'pending', 'message' => $result['message'] ?? ''), 200);
+        }
         return new WP_REST_Response(array('gateway' => self::ID, 'order_id' => (int)($result['order_id'] ?? 0), 'status' => 'paid'));
     }
 
