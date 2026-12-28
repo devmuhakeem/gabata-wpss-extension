@@ -131,23 +131,21 @@ final class PaystackRefundStore {
 
     public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = ''): bool {
         global $wpdb;
-        $fields = array(
-            'status' => sanitize_key($status),
-            'updated_at' => current_time('mysql', true),
-        );
-        $formats = array('%s', '%s');
-        if ('' !== $paystack_refund_id) {
-            $fields['paystack_refund_id'] = sanitize_text_field($paystack_refund_id);
-            $formats[] = '%s';
+        $table = self::table();
+        $status = sanitize_key($status);
+        $now = current_time('mysql', true);
+        $sql = "UPDATE {$table}
+                SET status = %s,
+                    paystack_refund_id = IF(%s = '', paystack_refund_id, %s),
+                    updated_at = %s
+                WHERE refund_reference = %s AND environment = %s";
+        $args = array($status, $paystack_refund_id, sanitize_text_field($paystack_refund_id), $now, $refund_reference, $environment);
+        // Late pending/processing deliveries or an API response must never
+        // downgrade a terminal processed/failed state.
+        if (in_array($status, array('initiating', 'pending', 'processing', 'needs-attention'), true)) {
+            $sql .= " AND status NOT IN ('processed', 'failed')";
         }
-        $result = $wpdb->update(
-            self::table(),
-            $fields,
-            array('refund_reference' => $refund_reference, 'environment' => $environment),
-            $formats,
-            array('%s','%s')
-        );
-        return false !== $result;
+        return false !== $wpdb->query($wpdb->prepare($sql, $args));
     }
 
     public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
