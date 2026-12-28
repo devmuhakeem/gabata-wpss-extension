@@ -161,7 +161,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 return array('success' => false, 'error' => $verified->get_error_message());
             }
             $original = $verified['data'] ?? array();
-            if ('success' !== ($original['status'] ?? '') || 'NGN' !== strtoupper((string)($original['currency'] ?? '')) || empty($original['reference'])) {
+            if (!in_array(strtolower((string)($original['status'] ?? '')), array('success', 'reversed'), true) || 'NGN' !== strtoupper((string)($original['currency'] ?? '')) || empty($original['reference'])) {
                 return array('success' => false, 'error' => __('Only verified successful NGN transactions can be refunded.', 'gabata-wpss-extensions'));
             }
 
@@ -459,7 +459,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         );
 
         if (in_array($status, array('pending', 'processing'), true)) {
-            wpss_log(sprintf('Paystack refund for transaction %s is %s; WPSS order remains unpaid back until processing completes.', $transaction_reference, $status), 'info');
+            wpss_log(sprintf('Paystack refund for transaction %s is %s; WP Sell Services will not mark the order refunded until processing completes.', $transaction_reference, $status), 'info');
             return array('success' => true, 'message' => sprintf(__('Paystack refund status received: %s.', 'gabata-wpss-extensions'), $status));
         }
 
