@@ -1,0 +1,1 @@
+# gabata-wpss-extension
