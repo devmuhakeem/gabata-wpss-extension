@@ -14,6 +14,9 @@ define( 'GABATA_WPSS_EXT_VERSION', '0.1.0' );
 define( 'GABATA_WPSS_EXT_FILE', __FILE__ );
 define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
+require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-store.php';
+register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRefundStore', 'install' ) );
+
 /**
  * Register before WP Sell Services builds its gateway list, but defer class
  * detection and loading until its filter is actually applied. WPSS may not
