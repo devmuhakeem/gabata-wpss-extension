@@ -81,6 +81,17 @@ final class PaystackRefundStore {
         return is_array($row) ? $row : null;
     }
 
+    public static function processed_total_minor(string $transaction_id, string $environment): int {
+        global $wpdb;
+        $table = self::table();
+        return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor), 0) FROM {$table}
+             WHERE transaction_id = %s AND environment = %s AND status = 'processed'",
+            $transaction_id,
+            $environment
+        ));
+    }
+
     public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): ?array {
         global $wpdb;
         $table = self::table();
