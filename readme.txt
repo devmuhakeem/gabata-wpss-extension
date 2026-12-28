@@ -1,0 +1,40 @@
+=== GABATA – WP Sell Services Extensions ===
+Contributors: gabata
+Tags: wp-sell-services, paystack, payments
+Requires at least: 6.9
+Tested up to: 6.9
+Requires PHP: 8.1
+Stable tag: 0.1.0
+License: GPL-2.0-or-later
+
+A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
+
+== Requirements ==
+* WordPress 6.9 or compatible.
+* PHP 8.1 or newer.
+* WP Sell Services 2.1.0 or compatible.
+* Paystack merchant account and API keys.
+
+== Initial Paystack scope ==
+* NGN transactions only.
+* Hosted Paystack checkout.
+* Test and live secret-key settings.
+* Server-side transaction verification before WPSS settlement.
+* HMAC-SHA512 webhook signature validation.
+* WPSS CheckoutIntentService::settle_from_metadata() for idempotent, amount/currency/buyer-checked settlement.
+* Refund API integration is not enabled in 0.1.0.
+
+== Setup ==
+1. Activate WP Sell Services 2.1.0.
+2. Upload and activate this extension.
+3. Open WP Sell Services → Settings → Payments and configure Paystack.
+4. Start with Test mode and a Paystack test secret key.
+5. Add the displayed webhook URL in Paystack and subscribe to charge.success.
+6. Complete docs/PHASE-1-TESTING.md before switching to live credentials.
+
+== Security notes ==
+* Secret keys are stored in a WordPress option and are never printed back into the settings form.
+* Blank secret fields preserve the saved key.
+* Payment metadata originates from the server-priced WPSS checkout intent.
+* A browser return is not proof of payment; the plugin verifies the transaction directly with Paystack.
+* Webhooks require a valid Paystack HMAC-SHA512 signature.
