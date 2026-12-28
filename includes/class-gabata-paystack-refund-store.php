@@ -161,6 +161,13 @@ final class PaystackRefundStore {
                 $environment
             ), ARRAY_A);
         }
+        if (!is_array($row) && '' !== $paystack_refund_id) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM {$table} WHERE paystack_refund_id = %s AND environment = %s LIMIT 1",
+                $paystack_refund_id,
+                $environment
+            ), ARRAY_A);
+        }
         if (!is_array($row)) {
             $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
         }
