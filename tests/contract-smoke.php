@@ -1,5 +1,5 @@
 <?php
-/** Lightweight WP Sell Services 2.1.0 gateway contract smoke test. */
+/** Lightweight WP Sell Services 2.1.0 gateway and refund-store smoke test. */
 namespace {
     define('ABSPATH', __DIR__);
     function get_option($key, $default = false) { return $default; }
@@ -41,12 +41,18 @@ namespace WPSellServices\Integrations\Gateways {
 }
 namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
-    require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
-    $class = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
-    if (!$class->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
+
+    $gateway = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
+    if (!$gateway->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
     foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode') as $method) {
-        if (!$class->hasMethod($method)) throw new \RuntimeException('Missing method: ' . $method);
+        if (!$gateway->hasMethod($method)) throw new \RuntimeException('Missing gateway method: ' . $method);
     }
-    echo "PASS: Paystack gateway satisfies the WPSS 2.1.0 interface contract.\n";
+
+    $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'create', 'update', 'update_for_event') as $method) {
+        if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
+    }
+
+    echo "PASS: Paystack gateway and persistent refund store load successfully.\n";
 }
