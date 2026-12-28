@@ -478,6 +478,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? ''));
         $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
 
+        if ('NGN' !== $currency || $amount_minor <= 0) {
+            return array('success' => false, 'error' => __('Paystack refund webhook has an invalid currency or amount.', 'gabata-wpss-extensions'));
+        }
+
         if (in_array($status, array('pending', 'processing', 'needs-attention', 'failed'), true)) {
             PaystackRefundStore::update_for_event(
                 $transaction_reference,
@@ -504,10 +508,6 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
         if ('refund.processed' !== $event && 'processed' !== $status) {
             return array('success' => true, 'ignored' => true);
-        }
-
-        if ('NGN' !== $currency || $amount_minor <= 0) {
-            return array('success' => false, 'error' => __('Processed refund webhook has an invalid currency or amount.', 'gabata-wpss-extensions'));
         }
 
         $verified = $this->api_request('transaction/verify/' . rawurlencode($transaction_reference), array(), 'GET');
