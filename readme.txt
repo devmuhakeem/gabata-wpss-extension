@@ -17,7 +17,7 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 
 == Initial Paystack scope ==
 * NGN transactions only.
-* Hosted Paystack checkout.
+* Hosted Paystack checkout from the standard WPSS browser checkout and REST intent flow.
 * Test and live secret-key settings.
 * Server-side transaction verification before WPSS settlement.
 * HMAC-SHA512 webhook signature validation.
