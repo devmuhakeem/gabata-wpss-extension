@@ -144,6 +144,16 @@ final class PaystackGateway extends AbstractPaymentGateway {
         }
 
         try {
+            $processed_minor = PaystackRefundStore::processed_total_minor($transaction_id, $environment);
+            $wp_recorded_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
+            if ($processed_minor > $wp_recorded_minor) {
+                return array(
+                    'success' => false,
+                    'status' => 'reconciliation-pending',
+                    'error' => __('Paystack has confirmed an earlier refund, but WP Sell Services has not yet reconciled it. Do not submit another refund until the order record is corrected.', 'gabata-wpss-extensions'),
+                );
+            }
+
             $active = PaystackRefundStore::find_active($transaction_id, $environment);
             if ($active) {
                 $status = (string)$active['status'];
@@ -253,6 +263,23 @@ final class PaystackGateway extends AbstractPaymentGateway {
         } finally {
             PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
         }
+    }
+
+    /** Sum the WPSS refund ledger for every order attached to this charge. */
+    private function get_wpss_recorded_refund_minor(string $transaction_id): int {
+        global $wpdb;
+        $table = $wpdb->prefix . 'wpss_orders';
+        $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+        if ($exists !== $table) {
+            return 0;
+        }
+        $amount = $wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(refunded_amount), 0) FROM {$table}
+             WHERE transaction_id = %s AND payment_method = %s",
+            $transaction_id,
+            self::ID
+        ));
+        return (int)round((float)$amount * 100);
     }
 
     /** Look up a refund after an uncertain create-refund API response. */
