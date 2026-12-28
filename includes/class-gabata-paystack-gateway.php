@@ -172,7 +172,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 (string)$verified['currency'], (array)$verified['metadata'], (int)$verified['metadata']['customer_id']
             );
         }
-        wp_safe_redirect(function_exists('wpss_get_page_url') ? wpss_get_page_url('orders') : home_url('/'));
+        $orders_url = function_exists('wpss_get_dashboard_url') ? wpss_get_dashboard_url('orders') : '';
+        wp_safe_redirect('' !== $orders_url ? $orders_url : home_url('/'));
         exit;
     }
 
