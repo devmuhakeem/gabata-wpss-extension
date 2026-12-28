@@ -188,7 +188,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
         $refund = $response['data'] ?? array();
         $status = strtolower((string)($refund['status'] ?? 'pending'));
-        if (!in_array($status, array('pending', 'processing', 'needs-attention', 'processed'), true)) {
+        if (!in_array($status, array('pending', 'processing', 'processed'), true)) {
             return array(
                 'success' => false,
                 'error' => sprintf(__('Paystack did not accept the refund request (status: %s).', 'gabata-wpss-extensions'), $status),
