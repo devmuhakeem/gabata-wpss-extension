@@ -1,14 +1,15 @@
 # Phase 1 — staging test checklist
 
-**Target:** WP Sell Services 2.1.0, PHP 8.1+, WordPress 6.9+  
+**Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.1.0 (development; not approved for live payments)
+**Release:** 0.2.0 (development; not approved for live payments)
 
 ## Before testing
 
 - Use a staging site and Paystack test credentials only.
 - Confirm WP Sell Services 2.1.0 is active.
 - Confirm the Paystack option is saved and Test mode is selected.
+- Confirm the extension has created its `gabata_paystack_refunds` table.
 - Configure the displayed callback URL in Paystack and subscribe to charge.success and the refund lifecycle events (refund.pending, refund.processing, refund.needs-attention, refund.failed, refund.processed).
 - Keep a database backup and browser/network logs for each test.
 
@@ -27,27 +28,32 @@
 | Browser return without successful charge | No order is marked paid |
 | Forged webhook signature | HTTP 401; no settlement |
 | Valid charge.success webhook | Server independently verifies transaction, then invokes WPSS settlement |
-| Duplicate webhook | WPSS settlement remains idempotent; no duplicate order |
+| Duplicate charge.success webhook | WPSS settlement remains idempotent; no duplicate order |
 | Amount or currency mismatch | WPSS refuses settlement and the extension requests a full Paystack refund |
 | Payment reference belonging to another buyer | WPSS refuses settlement; extension does not refund another buyer's transaction |
-| Full refund through WPSS | Paystack accepts a full refund request; WPSS reports the accepted request |
-| Partial refund through WPSS | Paystack accepts only the requested amount; it cannot exceed the verified original charge |
-| refund.processed webhook | Original transaction is resolved and the processed refund is reconciled through WPSS |
-| refund.failed / refund.needs-attention | Event is acknowledged and an error is written to the WPSS log for administrator follow-up |
+| Full refund accepted as pending | WPSS does not mark the order refunded; refund attempt is stored as pending |
+| Partial refund accepted as pending | WPSS does not mark the order refunded; only the requested amount is tracked |
+| Retry while refund is pending/processing | No second Paystack refund request is created |
+| refund.pending / refund.processing webhook | Stored refund state is updated; order remains not refunded |
+| refund.processed webhook | Original transaction is verified; WPSS records the refund and reverses vendor earnings exactly once |
+| Duplicate refund.processed webhook | No duplicate refund amount or vendor-earnings reversal |
+| refund.failed webhook | Attempt becomes retryable; order is not marked refunded |
+| refund.needs-attention webhook | Attempt is held for administrator follow-up; no duplicate refund is submitted |
+| Uncertain create-refund HTTP response | Extension checks the saved unique reference before any retry; no duplicate request |
 | Test secret blanked in settings | Previously saved secret remains stored |
 
-## Refund lifecycle note
+## Refund lifecycle behavior
 
-Paystack refunds are asynchronous. An API response with pending or processing means the refund request was accepted; it does not prove the customer's bank has completed the refund. A later refund.processed event is used to reconcile the completed refund in WPSS. A refund.failed or refund.needs-attention event requires administrator follow-up. Do not treat an accepted refund request as proof that funds have reached the customer.
+Paystack refunds are asynchronous. A response with `pending` or `processing` means the request was accepted, not completed. The extension records the attempt and returns a non-success result to WP Sell Services so its order and vendor ledger are not finalized prematurely. The `refund.processed` webhook is the completion signal and is reconciled through WP Sell Services' existing `wpss_gateway_refund_received` workflow. A `refund.failed` event makes a controlled retry possible; `refund.needs-attention` requires administrator action and must not be retried as a new refund. An uncertain network response remains locked against duplicate submission until it can be reconciled.
 
 ## Current limitations / release gates
 
 - Only NGN is enabled in this first integration slice.
-- Paystack test and live refund flows have not yet been exercised against GABATA staging.
-- Refund failures and needs-attention states are logged; a fully automated recovery workflow for those exceptional states remains a hardening item.
+- The new asynchronous refund behavior has not yet been exercised end-to-end on GABATA staging.
+- The `needs-attention` workflow currently prevents duplicate requests and logs the need for administrator follow-up; submitting customer bank details through Paystack's retry-refund endpoint is not yet implemented.
 - The plugin has not passed the full end-to-end refund, amount/currency mismatch, webhook replay, or concurrency tests. Do not enable live payments until those tests pass.
 
 ## Automated checks
 
-- PHP syntax checks on the plugin bootstrap and gateway class.
+- PHP syntax checks on the plugin bootstrap, gateway class, refund store, and contract smoke test.
 - Gateway interface compatibility smoke test against the WPSS 2.1.0 public contract.
