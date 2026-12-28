@@ -199,8 +199,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
         return array(
             'success' => true,
             'manual' => false,
-            'refund_id' => (string)($refund['id'] ?? $refund['reference'] ?? ''),
-            'transaction_id' => (string)($refund['id'] ?? $refund['reference'] ?? ''),
+            'refund_id' => (string)($refund['reference'] ?? $refund['id'] ?? ''),
+            'transaction_id' => (string)($refund['reference'] ?? $refund['id'] ?? ''),
             'status' => $status,
             'message' => (string)($response['message'] ?? __('Refund request accepted by Paystack.', 'gabata-wpss-extensions')),
             'amount' => (float)((int)($refund['amount'] ?? ($payload['amount'] ?? $original_minor))) / 100,
