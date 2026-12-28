@@ -431,40 +431,90 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
     /** Reconcile Paystack's asynchronous refund lifecycle with WPSS. */
     private function handle_refund_webhook(string $event, array $data): array {
-        $reference = (string)($data['transaction_reference'] ?? '');
-        if ('' === $reference) {
+        $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
+        if ('' === $transaction_reference) {
             wpss_log('Paystack refund webhook did not include transaction_reference.', 'warning');
             return array('success' => false, 'error' => __('Refund webhook is missing its transaction reference.', 'gabata-wpss-extensions'));
         }
 
         $status = strtolower((string)($data['status'] ?? str_replace('refund.', '', $event)));
-        if ('refund.processed' === $event || 'processed' === $status) {
-            $verified = $this->api_request('transaction/verify/' . rawurlencode($reference), array(), 'GET');
-            if (is_wp_error($verified)) return array('success' => false, 'error' => $verified->get_error_message());
-            $transaction = $verified['data'] ?? array();
-            if (empty($transaction['id']) || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))) {
-                return array('success' => false, 'error' => __('Could not verify the original NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
-            }
-            $amount = (float)((int)($data['amount'] ?? 0)) / 100;
-            if ($amount > 0) {
-                do_action('wpss_gateway_refund_received', self::ID, (string)$transaction['id'], $amount, array(
-                    'refund_id' => (string)($data['refund_reference'] ?? ''),
-                    'currency' => 'NGN',
-                ));
-            }
-            return array('success' => true, 'message' => __('Processed Paystack refund reconciled.', 'gabata-wpss-extensions'));
+        $currency = strtoupper((string)($data['currency'] ?? ''));
+        $amount_minor = (int)($data['amount'] ?? 0);
+        $environment = in_array((string)($data['domain'] ?? ''), array('test', 'live'), true)
+            ? (string)$data['domain']
+            : ($this->is_test_mode() ? 'test' : 'live');
+        $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? ''));
+        $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
+
+        $stored = PaystackRefundStore::update_for_event(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $status,
+            $event_reference,
+            $paystack_refund_id
+        );
+
+        if (in_array($status, array('pending', 'processing'), true)) {
+            wpss_log(sprintf('Paystack refund for transaction %s is %s; WPSS order remains unpaid back until processing completes.', $transaction_reference, $status), 'info');
+            return array('success' => true, 'message' => sprintf(__('Paystack refund status received: %s.', 'gabata-wpss-extensions'), $status));
         }
 
-        if ('failed' === $status || 'needs-attention' === $status) {
+        if ('needs-attention' === $status || 'failed' === $status) {
             wpss_log(
-                sprintf('Paystack refund for transaction %s entered status "%s". Admin follow-up is required.', $reference, $status),
+                sprintf('Paystack refund for transaction %s entered status "%s". The refund is not complete; administrator follow-up is required.', $transaction_reference, $status),
                 'error'
             );
-        } else {
-            wpss_log(sprintf('Paystack refund for transaction %s is %s.', $reference, $status), 'info');
+            return array('success' => true, 'message' => sprintf(__('Paystack refund requires follow-up: %s.', 'gabata-wpss-extensions'), $status));
         }
 
-        return array('success' => true, 'message' => sprintf(__('Paystack refund status received: %s.', 'gabata-wpss-extensions'), $status));
+        if ('refund.processed' !== $event && 'processed' !== $status) {
+            return array('success' => true, 'ignored' => true);
+        }
+
+        if ('NGN' !== $currency || $amount_minor <= 0) {
+            return array('success' => false, 'error' => __('Processed refund webhook has an invalid currency or amount.', 'gabata-wpss-extensions'));
+        }
+
+        $verified = $this->api_request('transaction/verify/' . rawurlencode($transaction_reference), array(), 'GET');
+        if (is_wp_error($verified)) {
+            return array('success' => false, 'error' => $verified->get_error_message());
+        }
+        $transaction = $verified['data'] ?? array();
+        if (empty($transaction['id']) || 'success' !== ($transaction['status'] ?? '') || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
+            return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
+        }
+
+        $refund_id = '' !== $event_reference
+            ? $event_reference
+            : (string)($stored['refund_reference'] ?? '');
+        if ('' === $refund_id) {
+            // Stable for repeated delivery of the same payload if Paystack omits
+            // refund_reference; WPSS also deduplicates this identifier per order.
+            $refund_id = 'gabata_evt_' . substr(hash('sha256', $transaction_reference . '|' . $amount_minor . '|' . wp_json_encode($data)), 0, 32);
+        }
+
+        PaystackRefundStore::update_for_event(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            'processed',
+            $refund_id,
+            $paystack_refund_id
+        );
+
+        do_action(
+            'wpss_gateway_refund_received',
+            self::ID,
+            (string)$transaction['id'],
+            (float)$amount_minor / 100,
+            array(
+                'refund_id' => $refund_id,
+                'currency' => 'NGN',
+            )
+        );
+
+        return array('success' => true, 'message' => __('Processed Paystack refund reconciled with WP Sell Services.', 'gabata-wpss-extensions'));
     }
 
     public function handle_webhook_callback(): void {
