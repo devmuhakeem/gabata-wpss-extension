@@ -177,8 +177,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
             $original_minor = (int)($original['amount'] ?? 0);
             $refund_minor = null === $amount ? $original_minor : (int)round($amount * 100);
-            if ($original_minor <= 0 || $refund_minor <= 0 || $refund_minor > $original_minor) {
-                return array('success' => false, 'error' => __('Refund amount must be greater than zero and cannot exceed the verified original payment.', 'gabata-wpss-extensions'));
+            if ($original_minor <= 0 || $refund_minor <= 0 || ($processed_minor + $refund_minor) > $original_minor) {
+                return array('success' => false, 'error' => __('Refund amount must be greater than zero and cannot exceed the remaining verified transaction balance.', 'gabata-wpss-extensions'));
             }
 
             // Persist the unique reference before contacting Paystack. If the HTTP
