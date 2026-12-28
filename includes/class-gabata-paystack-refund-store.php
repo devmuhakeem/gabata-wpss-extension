@@ -1,0 +1,156 @@
+<?php
+/**
+ * Persistent Paystack refund attempt tracking.
+ *
+ * @package GABATA\WPSS\Gateways
+ */
+declare(strict_types=1);
+
+namespace GABATA\WPSS\Gateways;
+
+defined('ABSPATH') || exit;
+
+final class PaystackRefundStore {
+    private const SCHEMA_VERSION = '1.0.0';
+    private const OPTION = 'gabata_paystack_refund_schema';
+
+    public static function table(): string {
+        global $wpdb;
+        return $wpdb->prefix . 'gabata_paystack_refunds';
+    }
+
+    public static function maybe_install(): void {
+        if (get_option(self::OPTION) === self::SCHEMA_VERSION) {
+            return;
+        }
+        self::install();
+    }
+
+    public static function install(): void {
+        global $wpdb;
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        $table = self::table();
+        $charset = $wpdb->get_charset_collate();
+        $sql = "CREATE TABLE {$table} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            transaction_id varchar(64) NOT NULL,
+            transaction_reference varchar(128) NOT NULL,
+            refund_reference varchar(64) NOT NULL,
+            paystack_refund_id varchar(64) NOT NULL DEFAULT '',
+            amount_minor bigint(20) unsigned NOT NULL,
+            currency char(3) NOT NULL DEFAULT 'NGN',
+            environment varchar(8) NOT NULL,
+            status varchar(24) NOT NULL,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (id),
+            UNIQUE KEY environment_refund (environment,refund_reference),
+            KEY transaction_status (environment,transaction_id,status),
+            KEY transaction_reference (environment,transaction_reference)
+        ) {$charset};";
+        dbDelta($sql);
+        update_option(self::OPTION, self::SCHEMA_VERSION, false);
+    }
+
+    public static function acquire_transaction_lock(string $transaction_id, string $environment): bool {
+        global $wpdb;
+        $name = 'gabata_ps_ref_' . substr(hash('sha256', $environment . '|' . $transaction_id), 0, 32);
+        return '1' === (string)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $name));
+    }
+
+    public static function release_transaction_lock(string $transaction_id, string $environment): void {
+        global $wpdb;
+        $name = 'gabata_ps_ref_' . substr(hash('sha256', $environment . '|' . $transaction_id), 0, 32);
+        $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
+    }
+
+    public static function find_active(string $transaction_id, string $environment): ?array {
+        global $wpdb;
+        $table = self::table();
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table}
+             WHERE transaction_id = %s AND environment = %s
+             AND status IN ('initiating','pending','processing','needs-attention')
+             ORDER BY id DESC LIMIT 1",
+            $transaction_id,
+            $environment
+        ), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
+    public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): ?array {
+        global $wpdb;
+        $table = self::table();
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table}
+             WHERE transaction_reference = %s AND amount_minor = %d AND environment = %s
+             ORDER BY CASE WHEN status IN ('initiating','pending','processing','needs-attention') THEN 0 ELSE 1 END, id DESC
+             LIMIT 1",
+            $transaction_reference,
+            $amount_minor,
+            $environment
+        ), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
+    public static function create(array $data): bool {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $result = $wpdb->insert(
+            self::table(),
+            array(
+                'transaction_id' => (string)$data['transaction_id'],
+                'transaction_reference' => (string)$data['transaction_reference'],
+                'refund_reference' => (string)$data['refund_reference'],
+                'paystack_refund_id' => '',
+                'amount_minor' => (int)$data['amount_minor'],
+                'currency' => 'NGN',
+                'environment' => (string)$data['environment'],
+                'status' => 'initiating',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ),
+            array('%s','%s','%s','%s','%d','%s','%s','%s','%s','%s')
+        );
+        return 1 === $result;
+    }
+
+    public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = ''): bool {
+        global $wpdb;
+        $result = $wpdb->update(
+            self::table(),
+            array(
+                'status' => sanitize_key($status),
+                'paystack_refund_id' => sanitize_text_field($paystack_refund_id),
+                'updated_at' => current_time('mysql', true),
+            ),
+            array('refund_reference' => $refund_reference, 'environment' => $environment),
+            array('%s','%s','%s'),
+            array('%s','%s')
+        );
+        return false !== $result;
+    }
+
+    public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+        global $wpdb;
+        $table = self::table();
+        $row = null;
+        if ('' !== $event_reference) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
+                $event_reference,
+                $environment
+            ), ARRAY_A);
+        }
+        if (!is_array($row)) {
+            $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
+        }
+        if (!is_array($row)) {
+            return null;
+        }
+        self::update((string)$row['refund_reference'], $environment, $status, $paystack_refund_id);
+        $row['status'] = $status;
+        $row['paystack_refund_id'] = $paystack_refund_id;
+        return $row;
+    }
+}
