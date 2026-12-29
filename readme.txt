@@ -4,7 +4,7 @@ Tags: wp-sell-services, paystack, payments
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 0.2.1
+Stable tag: 0.2.2
 License: GPL-2.0-or-later
 
 A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
@@ -39,3 +39,4 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * A browser return is not proof of payment; the plugin verifies the transaction directly with Paystack.
 * Webhooks require a valid Paystack HMAC-SHA512 signature.
 * Refund references and statuses are stored in a dedicated extension-owned table to prevent duplicate refund submissions.
+* Refund webhooks use exact refund identifiers where available. Identifier-free events are matched only when one stored attempt uniquely matches the transaction and amount; ambiguous events do not change WPSS orders and require administrator review.
