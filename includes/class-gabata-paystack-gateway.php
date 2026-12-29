@@ -528,9 +528,26 @@ final class PaystackGateway extends AbstractPaymentGateway {
             $paystack_refund_id
         );
 
+        if (!is_array($stored) || 'processed' !== (string)($stored['status'] ?? '')) {
+            // Do not reconcile an ambiguous or unmatched webhook into WPSS.
+            // The refund remains visible as unresolved for administrator review.
+            wpss_log(
+                sprintf(
+                    'Paystack reported a processed refund for transaction %s, but the event could not be matched to one unique stored refund attempt. WP Sell Services was not changed.',
+                    $transaction_reference
+                ),
+                'error'
+            );
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund was received but could not be safely matched to a stored refund attempt. WP Sell Services was not changed; administrator review is required.', 'gabata-wpss-extensions'),
+            );
+        }
+
         $refund_id = '' !== $event_reference
             ? $event_reference
-            : (string)($stored['refund_reference'] ?? '');
+            : (string)$stored['refund_reference'];
         if ('' === $refund_id) {
             // Stable for repeated delivery of the same payload if Paystack omits
             // refund_reference; WPSS also deduplicates this identifier per order.
