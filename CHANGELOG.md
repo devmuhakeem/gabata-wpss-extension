@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — Admin refund visibility
+
+- Added a GABATA Paystack Refunds dashboard widget for administrators.
+- Displays unresolved refund amount, WPSS order ID when available, status, test/live environment, and last update.
+- Pending and processing refunds remain visible; needs-attention and failed refunds are highlighted for follow-up.
+- Processed refunds disappear from the unresolved list after webhook reconciliation.
+
+
 ## 0.2.0 — Asynchronous refund lifecycle correction
 
 - Added a dedicated database table for persistent Paystack refund attempts, references, environment, amount, and lifecycle status.
