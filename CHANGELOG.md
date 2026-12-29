@@ -1,3 +1,7 @@
+## 0.2.4
+- Fix Paystack refund webhook matching by accepting the merchant-supplied refund identifier from `data.reference` when `data.refund_reference` is null or absent. This allows processed refund events to reconcile against the exact stored refund attempt.
+- Add a regression smoke check for the Paystack webhook field mapping.
+
 # Changelog
 
 ## 0.2.3
