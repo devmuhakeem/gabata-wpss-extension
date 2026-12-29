@@ -1,5 +1,5 @@
 <?php
-/** Lightweight WP Sell Services 2.1.0 gateway and refund-store smoke test. */
+/** Lightweight WP Sell Services 2.1.0 gateway, refund-store, and refund-admin smoke test. */
 namespace {
     define('ABSPATH', __DIR__);
     function get_option($key, $default = false) { return $default; }
@@ -55,5 +55,5 @@ namespace {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
     }
 
-    echo "PASS: Paystack gateway and persistent refund store load successfully.\n";
+    echo "PASS: Paystack gateway, persistent refund store, and admin widget load successfully.\n";
 }
