@@ -99,7 +99,7 @@ final class PaystackRefundAdmin {
     }
 
     private static function format_order_ids(string $order_ids): string {
-        $ids = array_filter(array_map('intval', explode(',', $order_ids)));
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $order_ids)))));
 
         if (empty($ids)) {
             return '—';
