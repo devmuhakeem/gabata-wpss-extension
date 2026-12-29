@@ -145,7 +145,7 @@ final class PaystackRefundStore {
         return 1 === $result;
     }
 
-    public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = ''): bool {
+    public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = '', bool $allow_retrying_reset = false): bool {
         global $wpdb;
         $table = self::table();
         $status = sanitize_key($status);
@@ -160,6 +160,11 @@ final class PaystackRefundStore {
         // downgrade a terminal processed/failed state.
         if (in_array($status, array('initiating', 'pending', 'processing', 'needs-attention', 'retrying'), true)) {
             $sql .= " AND status NOT IN ('processed', 'failed')";
+        }
+        // A delayed needs-attention webhook from before an admin retry must
+        // not reopen the same attempt while its retry outcome is being checked.
+        if ('needs-attention' === $status && !$allow_retrying_reset) {
+            $sql .= " AND status <> 'retrying'";
         }
         return false !== $wpdb->query($wpdb->prepare($sql, $args));
     }
