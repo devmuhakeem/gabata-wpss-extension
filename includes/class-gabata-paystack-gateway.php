@@ -132,6 +132,93 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /**
+     * Retry an existing needs-attention refund. Customer bank details are sent
+     * directly to Paystack and are never written to the local database or logs.
+     */
+    public function retry_needs_attention_refund(string $refund_reference, string $account_number, string $bank_id): array {
+        $environment = $this->is_test_mode() ? 'test' : 'live';
+        $account_number = trim($account_number);
+        $bank_id = trim($bank_id);
+        if (!preg_match('/^[0-9]{10}$/', $account_number) || !preg_match('/^[0-9]{1,10}$/', $bank_id)) {
+            return array('success' => false, 'error' => __('Enter a valid 10-digit customer account number and Paystack bank ID.', 'gabata-wpss-extensions'));
+        }
+
+        $attempt = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+        if (!is_array($attempt) || 'needs-attention' !== (string)($attempt['status'] ?? '')) {
+            return array('success' => false, 'error' => __('This refund is not available for recovery in the currently selected Paystack environment.', 'gabata-wpss-extensions'));
+        }
+        $paystack_refund_id = (string)($attempt['paystack_refund_id'] ?? '');
+        if ('' === $paystack_refund_id || !ctype_digit($paystack_refund_id) || (int)$paystack_refund_id <= 0) {
+            return array('success' => false, 'error' => __('The stored Paystack refund ID is missing or invalid. No retry was sent.', 'gabata-wpss-extensions'));
+        }
+
+        $transaction_id = (string)$attempt['transaction_id'];
+        if (!PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
+            return array('success' => false, 'error' => __('Another refund operation is running for this transaction. Reload and check its status.', 'gabata-wpss-extensions'));
+        }
+
+        try {
+            $attempt = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+            if (!is_array($attempt) || 'needs-attention' !== (string)($attempt['status'] ?? '')) {
+                return array('success' => false, 'error' => __('This refund has already changed state. Reload the dashboard before taking further action.', 'gabata-wpss-extensions'));
+            }
+            if (!PaystackRefundStore::update($refund_reference, $environment, 'retrying', $paystack_refund_id)) {
+                return array('success' => false, 'error' => __('Could not lock this refund attempt safely. No retry was sent.', 'gabata-wpss-extensions'));
+            }
+
+            $endpoint = 'refund/retry_with_customer_details/' . rawurlencode($paystack_refund_id);
+            $payload = array('refund_account_details' => array(
+                'currency' => 'NGN',
+                'account_number' => $account_number,
+                'bank_id' => $bank_id,
+            ));
+            $response = $this->api_request($endpoint, $payload, 'POST');
+            $recovered_by_lookup = false;
+            if (is_wp_error($response)) {
+                // A timeout can occur after Paystack accepted the retry. Inspect
+                // the same refund ID; never send a second retry automatically.
+                $response = $this->api_request('refund/' . rawurlencode($paystack_refund_id), array(), 'GET');
+                $recovered_by_lookup = true;
+                if (is_wp_error($response)) {
+                    return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack’s retry outcome is unknown. The attempt remains locked against duplicate submission; check Paystack before taking further action.', 'gabata-wpss-extensions'));
+                }
+            }
+
+            $data = $response['data'] ?? array();
+            $returned_id = (string)($data['id'] ?? '');
+            $returned_amount = (int)($data['amount'] ?? 0);
+            $returned_currency = strtoupper((string)($data['currency'] ?? ''));
+            $returned_domain = strtolower((string)($data['domain'] ?? ''));
+            $expected_domain = 'test' === $environment ? 'test' : 'live';
+            if (!is_array($data)
+                || $returned_id !== $paystack_refund_id
+                || $returned_amount !== (int)$attempt['amount_minor']
+                || 'NGN' !== $returned_currency
+                || ('' !== $returned_domain && $returned_domain !== $expected_domain)) {
+                return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned details that did not match the stored refund. The attempt remains locked for manual review.', 'gabata-wpss-extensions'));
+            }
+
+            $status = sanitize_key((string)($data['status'] ?? ''));
+            if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
+                return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned an unrecognized refund status. The attempt remains locked for review.', 'gabata-wpss-extensions'));
+            }
+            PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id);
+
+            if ('needs-attention' === $status || 'failed' === $status) {
+                return array('success' => false, 'status' => $status, 'error' => __('Paystack has not accepted the refund for processing. Review its status before another attempt.', 'gabata-wpss-extensions'));
+            }
+            return array(
+                'success' => true,
+                'status' => $status,
+                'recovered_by_lookup' => $recovered_by_lookup,
+                'message' => __('Paystack accepted the existing refund retry. WP Sell Services will only be updated after refund.processed is reconciled.', 'gabata-wpss-extensions'),
+            );
+        } finally {
+            PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
+        }
+    }
+
+    /**
      * Initiate a full or partial Paystack refund.
      *
      * Paystack queues refunds asynchronously. A successful API response means
