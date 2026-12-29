@@ -52,7 +52,7 @@ final class PaystackRefundAdmin {
             $label = self::status_label($status);
             $class = in_array($status, array('needs-attention', 'failed'), true) ? 'notice-error' : 'notice-warning';
             $amount = '₦' . number_format_i18n(((int) $row['amount_minor']) / 100, 2);
-            $order = !empty($row['order_id']) ? '#' . (int) $row['order_id'] : '—';
+            $order = self::format_order_ids((string) ($row['order_ids'] ?? ''));
             $updated = mysql2date(get_option('date_format') . ' ' . get_option('time_format'), (string) $row['updated_at']);
 
             echo '<tr>';
@@ -76,17 +76,18 @@ final class PaystackRefundAdmin {
         $orders_exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $orders_table));
 
         if ($orders_exists === $orders_table) {
-            $sql = "SELECT r.*, o.id AS order_id
+            $sql = "SELECT r.*, GROUP_CONCAT(DISTINCT o.id ORDER BY o.id SEPARATOR ', ') AS order_ids
                     FROM {$refunds_table} r
                     LEFT JOIN {$orders_table} o
                       ON o.transaction_id = r.transaction_id
                      AND o.payment_method = %s
                     WHERE r.status IN ('initiating','pending','processing','needs-attention','failed')
+                    GROUP BY r.id
                     ORDER BY r.updated_at DESC
                     LIMIT 25";
             $rows = $wpdb->get_results($wpdb->prepare($sql, 'paystack'), ARRAY_A);
         } else {
-            $sql = "SELECT r.*, NULL AS order_id
+            $sql = "SELECT r.*, NULL AS order_ids
                     FROM {$refunds_table} r
                     WHERE r.status IN ('initiating','pending','processing','needs-attention','failed')
                     ORDER BY r.updated_at DESC
@@ -95,6 +96,18 @@ final class PaystackRefundAdmin {
         }
 
         return is_array($rows) ? $rows : array();
+    }
+
+    private static function format_order_ids(string $order_ids): string {
+        $ids = array_filter(array_map('intval', explode(',', $order_ids)));
+
+        if (empty($ids)) {
+            return '—';
+        }
+
+        return implode(', ', array_map(static function (int $id): string {
+            return '#' . $id;
+        }, $ids));
     }
 
     private static function status_label(string $status): string {
