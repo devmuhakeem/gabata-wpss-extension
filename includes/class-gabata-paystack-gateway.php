@@ -165,6 +165,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
             if (!PaystackRefundStore::update($refund_reference, $environment, 'retrying', $paystack_refund_id)) {
                 return array('success' => false, 'error' => __('Could not lock this refund attempt safely. No retry was sent.', 'gabata-wpss-extensions'));
             }
+            $locked_attempt = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+            if (!is_array($locked_attempt) || 'retrying' !== (string)($locked_attempt['status'] ?? '')) {
+                return array('success' => false, 'error' => __('The refund changed state before the retry could be sent. No retry was submitted.', 'gabata-wpss-extensions'));
+            }
 
             $endpoint = 'refund/retry_with_customer_details/' . rawurlencode($paystack_refund_id);
             $payload = array('refund_account_details' => array(
