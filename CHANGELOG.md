@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+- Add administrator-only recovery for Paystack `needs-attention` refunds using the existing Paystack refund ID.
+- Protect recovery with capability checks and a per-refund nonce.
+- Send customer bank details directly to Paystack without storing them; hold uncertain retries in a duplicate-prevention state.
+- Add dashboard recovery form and update release/testing documentation.
+
+
 ## 0.2.2 — Refund webhook reconciliation hardening
 
 - Refund webhooks are matched by refund reference or Paystack refund ID, constrained by transaction and amount.
