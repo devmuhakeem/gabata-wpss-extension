@@ -99,24 +99,24 @@ namespace {
         array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'processed'),
         array('refund_reference' => 'attempt_b', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
     );
-    if (null !== \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::find_for_event('tx_1', 5000, 'test')) {
-        throw new \\RuntimeException('Ambiguous transaction+amount webhook matching must return null.');
+    if (null !== \GABATA\WPSS\Gateways\PaystackRefundStore::find_for_event('tx_1', 5000, 'test')) {
+        throw new \RuntimeException('Ambiguous transaction+amount webhook matching must return null.');
     }
 
     $wpdb->results = array(
         array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
     );
-    $unique = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::find_for_event('tx_1', 5000, 'test');
+    $unique = \GABATA\WPSS\Gateways\PaystackRefundStore::find_for_event('tx_1', 5000, 'test');
     if (!is_array($unique) || 'attempt_a' !== $unique['refund_reference']) {
-        throw new \\RuntimeException('A single unambiguous transaction+amount match should be accepted.');
+        throw new \RuntimeException('A single unambiguous transaction+amount match should be accepted.');
     }
 
     // A supplied but unknown unique identifier must not fall back to weak matching.
     $wpdb->row_sequence = array(null);
     $before_fallback_calls = $wpdb->get_results_calls;
-    $unmatched = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed', 'unknown_reference', '');
+    $unmatched = \GABATA\WPSS\Gateways\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed', 'unknown_reference', '');
     if (null !== $unmatched || $wpdb->get_results_calls !== $before_fallback_calls) {
-        throw new \\RuntimeException('Unknown explicit refund references must not trigger fallback matching.');
+        throw new \RuntimeException('Unknown explicit refund references must not trigger fallback matching.');
     }
 
     // A uniquely matched event returns the persisted state after the update.
@@ -126,10 +126,10 @@ namespace {
     $wpdb->row_sequence = array(
         array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'processed'),
     );
-    $updated = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed');
+    $updated = \GABATA\WPSS\Gateways\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed');
     if (!is_array($updated) || 'processed' !== $updated['status'] || 0 === $wpdb->query_calls) {
-        throw new \\RuntimeException('Refund event reconciliation must return the persisted status.');
+        throw new \RuntimeException('Refund event reconciliation must return the persisted status.');
     }
 
-    echo "PASS: Paystack gateway, refund store, admin widget, and reconciliation safeguards.\\n";
+    echo "PASS: Paystack gateway, refund store, admin widget, and reconciliation safeguards.\n";
 }
