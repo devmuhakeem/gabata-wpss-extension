@@ -202,7 +202,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
                 return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned an unrecognized refund status. The attempt remains locked for review.', 'gabata-wpss-extensions'));
             }
-            PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id);
+            PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id, true);
 
             if ('needs-attention' === $status || 'failed' === $status) {
                 return array('success' => false, 'status' => $status, 'error' => __('Paystack has not accepted the refund for processing. Review its status before another attempt.', 'gabata-wpss-extensions'));
