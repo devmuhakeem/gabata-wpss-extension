@@ -18,7 +18,7 @@ final class PaystackRefundAdmin {
 
     public static function handle_retry_refund(): void {
         if (!current_user_can('manage_options')) {
-            wp_die(esc_html__('You are not allowed to resolve Paystack refunds.', 'gabata-wpss-extensions'), 403);
+            wp_die(esc_html__('You are not allowed to resolve Paystack refunds.', 'gabata-wpss-extensions'), '', array('response' => 403));
         }
         $reference = isset($_POST['refund_reference']) ? sanitize_text_field(wp_unslash($_POST['refund_reference'])) : '';
         if ('' === $reference) {
@@ -31,6 +31,14 @@ final class PaystackRefundAdmin {
         if (!preg_match('/^[0-9]{10}$/', $account_number) || !preg_match('/^[0-9]{1,10}$/', $bank_id)) {
             wp_safe_redirect(add_query_arg('gabata_refund_recovery', 'invalid', admin_url('index.php')));
             exit;
+        }
+        if (!class_exists(PaystackGateway::class)) {
+            $abstract = '\\WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway';
+            if (!class_exists($abstract) || !defined('GABATA_WPSS_EXT_PATH')) {
+                wp_safe_redirect(add_query_arg('gabata_refund_recovery', 'error', admin_url('index.php')));
+                exit;
+            }
+            require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
         }
         $gateway = new PaystackGateway();
         $result = $gateway->retry_needs_attention_refund($reference, $account_number, $bank_id);
@@ -146,7 +154,7 @@ final class PaystackRefundAdmin {
         } else {
             $sql = "SELECT r.*, NULL AS order_ids
                     FROM {$refunds_table} r
-                    WHERE r.status IN ('initiating','pending','processing','needs-attention','failed')
+                    WHERE r.status IN ('initiating','pending','processing','needs-attention','retrying','failed')
                     ORDER BY r.updated_at DESC
                     LIMIT 25";
             $rows = $wpdb->get_results($sql, ARRAY_A);
