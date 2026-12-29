@@ -88,7 +88,7 @@ namespace {
     }
 
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
-    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_by_reference', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
     }
 
@@ -131,5 +131,20 @@ namespace {
         throw new \RuntimeException('Refund event reconciliation must return the persisted status.');
     }
 
-    echo "PASS: Paystack gateway, refund store, admin widget, and reconciliation safeguards.\n";
+    if (!$gateway->hasMethod('retry_needs_attention_refund')) {
+        throw new \RuntimeException('Missing needs-attention recovery method.');
+    }
+    $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
+    foreach (array('admin_post_gabata_retry_paystack_refund', 'current_user_can', 'check_admin_referer', 'Retry Existing Refund') as $required) {
+        if (strpos($admin_source, $required) === false) {
+            throw new \RuntimeException('Missing secure refund recovery control: ' . $required);
+        }
+    }
+    $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, 'refund/retry_with_customer_details/') === false
+        || strpos($gateway_source, "'retrying'") === false
+        || strpos($gateway_source, "'account_number' => $account_number") === false) {
+        throw new \RuntimeException('Needs-attention recovery endpoint or duplicate-protection logic is missing.');
+    }
+    echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\\n";
 }
