@@ -2,7 +2,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.2 (hardening branch; staging verification still required)
+**Release:** 0.2.3 (needs-attention recovery; staging verification required)
 
 ## Before testing
 
@@ -39,6 +39,7 @@
 | Duplicate refund.processed webhook | No duplicate refund amount or vendor-earnings reversal |
 | refund.failed webhook | Attempt becomes retryable; order is not marked refunded |
 | refund.needs-attention webhook | Attempt is held for administrator follow-up; no duplicate refund is submitted |
+| Administrator resolves needs-attention refund | Existing Paystack refund ID is retried with customer-provided bank details; details are not stored; order remains unchanged until `refund.processed` |
 | Uncertain create-refund HTTP response | Extension checks the saved unique reference before any retry; no duplicate request |
 | Test secret blanked in settings | Previously saved secret remains stored |
 
@@ -50,7 +51,7 @@ Paystack refunds are asynchronous. A response with `pending` or `processing` mea
 
 - Only NGN is enabled in this first integration slice.
 - The v0.2.1 asynchronous refund lifecycle was exercised successfully on GABATA staging with a test payment: the pending refund appeared in the admin dashboard, WPSS stayed unchanged while pending, and the processed webhook reconciled the refund and cleared the widget. The v0.2.2 reconciliation hardening changes have not yet been deployed to staging.
-- The `needs-attention` workflow currently prevents duplicate requests and logs the need for administrator follow-up; submitting customer bank details through Paystack's retry-refund endpoint is not yet implemented.
+- The v0.2.3 recovery form is administrator-only and nonce-protected. Customer bank details are sent directly to Paystack and are not persisted. Uncertain retry outcomes remain locked as `retrying`; staging verification is required.
 - v0.2.2's ambiguous-webhook matching safeguards have automated smoke coverage but still require staging verification with real Paystack test webhooks.
 - Amount/currency mismatch, duplicate/out-of-order webhook replay, partial-refund sequencing, needs-attention recovery, and concurrency tests remain release gates. Do not enable live payments until those tests pass.
 
