@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 — Refund webhook reconciliation hardening
+
+- Refund webhooks are matched by refund reference or Paystack refund ID, constrained by transaction and amount.
+- Identifier-free events are accepted only when exactly one stored refund attempt matches; ambiguous events are left unresolved.
+- Unknown supplied identifiers no longer fall back to weaker transaction-and-amount matching.
+- WPSS reconciliation now requires the persisted refund attempt to be in `processed` state; unmatched events do not change WPSS orders.
+- Added automated smoke coverage for ambiguous matching, unique matching, unknown identifiers, and persisted status.
+
+
 ## 0.2.1 — Admin refund visibility
 
 - Added a GABATA Paystack Refunds dashboard widget for administrators.
