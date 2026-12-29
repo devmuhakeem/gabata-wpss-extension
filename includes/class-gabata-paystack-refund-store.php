@@ -92,19 +92,25 @@ final class PaystackRefundStore {
         ));
     }
 
+    /**
+     * Match an identifier-free webhook only when exactly one attempt fits.
+     * Never guess between repeated partial refunds of the same amount.
+     */
     public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): ?array {
         global $wpdb;
         $table = self::table();
-        $row = $wpdb->get_row($wpdb->prepare(
+        $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$table}
              WHERE transaction_reference = %s AND amount_minor = %d AND environment = %s
-             ORDER BY CASE WHEN status IN ('initiating','pending','processing','needs-attention') THEN 0 ELSE 1 END, id DESC
-             LIMIT 1",
+             ORDER BY id DESC LIMIT 2",
             $transaction_reference,
             $amount_minor,
             $environment
         ), ARRAY_A);
-        return is_array($row) ? $row : null;
+        if (!is_array($rows) || 1 !== count($rows)) {
+            return null;
+        }
+        return $rows[0];
     }
 
     public static function create(array $data): bool {
@@ -152,29 +158,58 @@ final class PaystackRefundStore {
         global $wpdb;
         $table = self::table();
         $row = null;
+
+        // Prefer exact identifiers, while also constraining the match to the
+        // transaction and amount represented by this webhook.
         if ('' !== $event_reference) {
             $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
+                "SELECT * FROM {$table}
+                 WHERE refund_reference = %s AND transaction_reference = %s
+                 AND amount_minor = %d AND environment = %s LIMIT 1",
                 $event_reference,
+                $transaction_reference,
+                $amount_minor,
                 $environment
             ), ARRAY_A);
         }
         if (!is_array($row) && '' !== $paystack_refund_id) {
             $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT * FROM {$table} WHERE paystack_refund_id = %s AND environment = %s LIMIT 1",
+                "SELECT * FROM {$table}
+                 WHERE paystack_refund_id = %s AND transaction_reference = %s
+                 AND amount_minor = %d AND environment = %s LIMIT 1",
                 $paystack_refund_id,
+                $transaction_reference,
+                $amount_minor,
                 $environment
             ), ARRAY_A);
         }
-        if (!is_array($row)) {
+
+        // If Paystack supplied an identifier but it did not match, do not
+        // silently fall back to a weaker transaction+amount match.
+        if (!is_array($row) && '' === $event_reference && '' === $paystack_refund_id) {
             $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
         }
         if (!is_array($row)) {
             return null;
         }
-        self::update((string)$row['refund_reference'], $environment, $status, $paystack_refund_id);
-        $row['status'] = $status;
-        $row['paystack_refund_id'] = $paystack_refund_id;
-        return $row;
+
+        $reference = (string)$row['refund_reference'];
+        if (!self::update($reference, $environment, $status, $paystack_refund_id)) {
+            return null;
+        }
+
+        // Return the persisted state. A late event may be blocked by the
+        // terminal-state guard, in which case the database remains authoritative.
+        $updated = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
+            $reference,
+            $environment
+        ), ARRAY_A);
+        if (!is_array($updated)
+            || (string)$updated['transaction_reference'] !== $transaction_reference
+            || (int)$updated['amount_minor'] !== $amount_minor) {
+            return null;
+        }
+        return $updated;
     }
 }
