@@ -566,7 +566,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $environment = in_array((string)($data['domain'] ?? ''), array('test', 'live'), true)
             ? (string)$data['domain']
             : ($this->is_test_mode() ? 'test' : 'live');
-        $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? ''));
+        // Paystack's refund webhook uses `reference` for the merchant-supplied
+        // refund reference; `refund_reference` is not consistently populated.
+        // Prefer the explicit field when present, then accept Paystack's `reference`.
+        $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? $data['reference'] ?? ''));
         $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
 
         if ('NGN' !== $currency || $amount_minor <= 0) {
