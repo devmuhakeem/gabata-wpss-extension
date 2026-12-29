@@ -2,7 +2,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.0 (development; not approved for live payments)
+**Release:** 0.2.2 (hardening branch; staging verification still required)
 
 ## Before testing
 
@@ -49,11 +49,13 @@ Paystack refunds are asynchronous. A response with `pending` or `processing` mea
 ## Current limitations / release gates
 
 - Only NGN is enabled in this first integration slice.
-- The new asynchronous refund behavior has not yet been exercised end-to-end on GABATA staging.
+- The v0.2.1 asynchronous refund lifecycle was exercised successfully on GABATA staging with a test payment: the pending refund appeared in the admin dashboard, WPSS stayed unchanged while pending, and the processed webhook reconciled the refund and cleared the widget. The v0.2.2 reconciliation hardening changes have not yet been deployed to staging.
 - The `needs-attention` workflow currently prevents duplicate requests and logs the need for administrator follow-up; submitting customer bank details through Paystack's retry-refund endpoint is not yet implemented.
-- The plugin has not passed the full end-to-end refund, amount/currency mismatch, webhook replay, or concurrency tests. Do not enable live payments until those tests pass.
+- v0.2.2's ambiguous-webhook matching safeguards have automated smoke coverage but still require staging verification with real Paystack test webhooks.
+- Amount/currency mismatch, duplicate/out-of-order webhook replay, partial-refund sequencing, needs-attention recovery, and concurrency tests remain release gates. Do not enable live payments until those tests pass.
 
 ## Automated checks
 
-- PHP syntax checks on the plugin bootstrap, gateway class, refund store, and contract smoke test.
+- PHP syntax checks on the plugin bootstrap, gateway, refund store, refund-admin class, and contract smoke test.
+- Refund reconciliation smoke checks cover unique and ambiguous fallback matching, unknown explicit identifiers, and persisted status.
 - Gateway interface compatibility smoke test against the WPSS 2.1.0 public contract.
