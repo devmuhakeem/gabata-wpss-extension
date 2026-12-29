@@ -148,6 +148,9 @@ namespace {
         }
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
+        throw new \\RuntimeException('Paystack webhook must accept its merchant refund identifier from data.reference when refund_reference is null.');
+    }
     if (strpos($gateway_source, 'refund/retry_with_customer_details/') === false
         || strpos($gateway_source, "'retrying'") === false
         || strpos($gateway_source, 'refund_account_details') === false) {
