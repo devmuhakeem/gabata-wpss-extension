@@ -50,6 +50,11 @@ namespace {
         if (!$gateway->hasMethod($method)) throw new \RuntimeException('Missing gateway method: ' . $method);
     }
 
+    $admin = new \\ReflectionClass(\\GABATA\\WPSS\\Gateways\\PaystackRefundAdmin::class);
+    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget') as $method) {
+        if (!$admin->hasMethod($method)) throw new \\RuntimeException('Missing refund-admin method: ' . $method);
+    }
+
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
     foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
