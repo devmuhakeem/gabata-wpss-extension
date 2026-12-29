@@ -2,7 +2,7 @@
 /**
  * Plugin Name: GABATA – WP Sell Services Extensions
  * Description: Additional payment integrations for WP Sell Services, beginning with Paystack.
- * Version: 0.2.0
+ * Version: 0.2.1
  * Requires at least: 6.9
  * Requires PHP: 8.1
  * Author: GABATA
@@ -10,11 +10,13 @@
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'GABATA_WPSS_EXT_VERSION', '0.2.0' );
+define( 'GABATA_WPSS_EXT_VERSION', '0.2.1' );
 define( 'GABATA_WPSS_EXT_FILE', __FILE__ );
 define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-store.php';
+require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-admin.php';
+\GABATA\WPSS\Gateways\PaystackRefundAdmin::init();
 register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRefundStore', 'install' ) );
 
 /**
