@@ -2,8 +2,29 @@
 /** Lightweight WP Sell Services 2.1.0 gateway, refund-store, and refund-admin smoke test. */
 namespace {
     define('ABSPATH', __DIR__);
+    define('ARRAY_A', 'ARRAY_A');
     function get_option($key, $default = false) { return $default; }
     function __($text, $domain = null) { return $text; }
+    function current_time($type, $gmt = false) { return '2026-12-29 00:00:00'; }
+    function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\\-]/', '', (string)$value)); }
+    function sanitize_text_field($value) { return trim(strip_tags((string)$value)); }
+
+    final class RefundStoreTestDb {
+        public string $prefix = 'wp_';
+        public array $results = array();
+        public array $row_sequence = array();
+        public int $get_results_calls = 0;
+        public int $query_calls = 0;
+        public function prepare($query, ...$args) { return $query; }
+        public function get_results($query, $format = null) {
+            $this->get_results_calls++;
+            return $this->results;
+        }
+        public function get_row($query, $format = null) {
+            return count($this->row_sequence) ? array_shift($this->row_sequence) : null;
+        }
+        public function query($query) { $this->query_calls++; return 1; }
+    }
     class WP_Error { public function __construct(...$args) {} }
     class WP_REST_Response { public function __construct(...$args) {} }
 }
@@ -71,5 +92,44 @@ namespace {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
     }
 
-    echo "PASS: Paystack gateway, persistent refund store, and admin widget load successfully.\n";
+    // Exercise the reconciliation matching rules without a live WordPress database.
+    $wpdb = new RefundStoreTestDb();
+    $GLOBALS['wpdb'] = $wpdb;
+    $wpdb->results = array(
+        array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'processed'),
+        array('refund_reference' => 'attempt_b', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
+    );
+    if (null !== \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::find_for_event('tx_1', 5000, 'test')) {
+        throw new \\RuntimeException('Ambiguous transaction+amount webhook matching must return null.');
+    }
+
+    $wpdb->results = array(
+        array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
+    );
+    $unique = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::find_for_event('tx_1', 5000, 'test');
+    if (!is_array($unique) || 'attempt_a' !== $unique['refund_reference']) {
+        throw new \\RuntimeException('A single unambiguous transaction+amount match should be accepted.');
+    }
+
+    // A supplied but unknown unique identifier must not fall back to weak matching.
+    $wpdb->row_sequence = array(null);
+    $before_fallback_calls = $wpdb->get_results_calls;
+    $unmatched = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed', 'unknown_reference', '');
+    if (null !== $unmatched || $wpdb->get_results_calls !== $before_fallback_calls) {
+        throw new \\RuntimeException('Unknown explicit refund references must not trigger fallback matching.');
+    }
+
+    // A uniquely matched event returns the persisted state after the update.
+    $wpdb->results = array(
+        array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
+    );
+    $wpdb->row_sequence = array(
+        array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'processed'),
+    );
+    $updated = \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update_for_event('tx_1', 5000, 'test', 'processed');
+    if (!is_array($updated) || 'processed' !== $updated['status'] || 0 === $wpdb->query_calls) {
+        throw new \\RuntimeException('Refund event reconciliation must return the persisted status.');
+    }
+
+    echo "PASS: Paystack gateway, refund store, admin widget, and reconciliation safeguards.\\n";
 }
