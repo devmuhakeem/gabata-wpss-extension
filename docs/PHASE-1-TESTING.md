@@ -1,3 +1,9 @@
+## v0.2.4 regression test: Paystack refund reference field
+- Confirm the Paystack `refund.processed` payload includes `data.reference` and may set `data.refund_reference` to `null`.
+- Confirm the webhook handler uses `data.reference` as the exact local refund reference when `refund_reference` is empty.
+- Confirm matching remains constrained by transaction reference, amount, and environment; no weak fallback is used when an explicit identifier is supplied.
+- After deployment, replay the same delivered `refund.processed` event only if needed for reconciliation; confirm the exact local refund attempt becomes `processed`, the WPSS order is refunded once, and the widget clears.
+
 # Phase 1 — staging test checklist
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
