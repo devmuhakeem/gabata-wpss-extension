@@ -87,6 +87,13 @@ namespace {
         throw new \RuntimeException('Refund admin query must aggregate matching WPSS orders into one refund row.');
     }
 
+    $store_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-store.php');
+    if (strpos($store_source, "'retrying'") === false
+        || strpos($store_source, "status <> 'retrying'") === false
+        || strpos($store_source, 'account_number') !== false) {
+        throw new \RuntimeException('Refund store must lock uncertain retries, ignore stale needs-attention events, and never persist customer account numbers.');
+    }
+
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
     foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_by_reference', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
