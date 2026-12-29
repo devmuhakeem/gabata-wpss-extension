@@ -37,3 +37,20 @@ jobs:
       - name: Run WPSS gateway contract smoke test
         working-directory: source
         run: php tests/contract-smoke.php
+      - name: Build installable plugin ZIP
+        if: matrix.php-version == '8.1' && github.event_name == 'push'
+        run: |
+          mkdir -p package/gabata-wpss-extension
+          cp source/gabata-wpss-extension.php package/gabata-wpss-extension/
+          cp -R source/includes package/gabata-wpss-extension/
+          cp source/readme.txt package/gabata-wpss-extension/
+          cd package
+          zip -r gabata-wpss-extension-v0.2.1.zip gabata-wpss-extension
+      - name: Upload installable plugin ZIP
+        if: matrix.php-version == '8.1' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gabata-wpss-extension-v0.2.1
+          path: package/gabata-wpss-extension-v0.2.1.zip
+          if-no-files-found: error
+          retention-days: 14
