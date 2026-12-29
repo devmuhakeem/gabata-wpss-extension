@@ -51,8 +51,19 @@ namespace {
     }
 
     $admin = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundAdmin::class);
-    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget') as $method) {
+    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'format_order_ids') as $method) {
         if (!$admin->hasMethod($method)) throw new \RuntimeException('Missing refund-admin method: ' . $method);
+    }
+    $format_orders = $admin->getMethod('format_order_ids');
+    $format_orders->setAccessible(true);
+    $formatted_orders = $format_orders->invoke(null, '101, 102, 102, invalid, 103');
+    if ($formatted_orders !== '#101, #102, #103') {
+        throw new \RuntimeException('Refund admin did not format multiple linked order IDs correctly.');
+    }
+    $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
+    if (strpos($admin_source, 'GROUP_CONCAT(DISTINCT o.id ORDER BY o.id SEPARATOR') === false
+        || strpos($admin_source, 'GROUP BY r.id') === false) {
+        throw new \RuntimeException('Refund admin query must aggregate matching WPSS orders into one refund row.');
     }
 
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
