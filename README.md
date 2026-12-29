@@ -1,4 +1,6 @@
-# GABATA – WP Sell Services Extensions
+## GABATA – WP Sell Services Extensions
+
+Version 0.2.3 adds an administrator-only recovery form for Paystack refunds in `needs-attention` status. Customer bank details are sent to Paystack and are not persisted by the extension.
 
 A separate extension plugin for WP Sell Services 2.1.0. The original WP Sell Services plugin remains untouched.
 
