@@ -150,8 +150,8 @@ namespace {
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, 'refund/retry_with_customer_details/') === false
         || strpos($gateway_source, "'retrying'") === false
-        || strpos($gateway_source, "'account_number' => $account_number") === false) {
+        || strpos($gateway_source, 'refund_account_details') === false) {
         throw new \RuntimeException('Needs-attention recovery endpoint or duplicate-protection logic is missing.');
     }
-    echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\\n";
+    echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }
