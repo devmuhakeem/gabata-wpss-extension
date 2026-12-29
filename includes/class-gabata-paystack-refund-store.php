@@ -67,13 +67,23 @@ final class PaystackRefundStore {
         $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
     }
 
+    public static function find_by_reference(string $refund_reference, string $environment): ?array {
+        global $wpdb;
+        $table = self::table();
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
+            $refund_reference, $environment
+        ), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
     public static function find_active(string $transaction_id, string $environment): ?array {
         global $wpdb;
         $table = self::table();
         $row = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table}
              WHERE transaction_id = %s AND environment = %s
-             AND status IN ('initiating','pending','processing','needs-attention')
+             AND status IN ('initiating','pending','processing','needs-attention','retrying')
              ORDER BY id DESC LIMIT 1",
             $transaction_id,
             $environment
@@ -148,7 +158,7 @@ final class PaystackRefundStore {
         $args = array($status, $paystack_refund_id, sanitize_text_field($paystack_refund_id), $now, $refund_reference, $environment);
         // Late pending/processing deliveries or an API response must never
         // downgrade a terminal processed/failed state.
-        if (in_array($status, array('initiating', 'pending', 'processing', 'needs-attention'), true)) {
+        if (in_array($status, array('initiating', 'pending', 'processing', 'needs-attention', 'retrying'), true)) {
             $sql .= " AND status NOT IN ('processed', 'failed')";
         }
         return false !== $wpdb->query($wpdb->prepare($sql, $args));
