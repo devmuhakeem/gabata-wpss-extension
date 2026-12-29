@@ -2,11 +2,11 @@
 /**
  * Admin dashboard visibility for asynchronous Paystack refunds.
  *
- * @package GABATA\\WPSS\\Gateways
+ * @package GABATA\WPSS\Gateways
  */
 declare(strict_types=1);
 
-namespace GABATA\\WPSS\\Gateways;
+namespace GABATA\WPSS\Gateways;
 
 defined('ABSPATH') || exit;
 
