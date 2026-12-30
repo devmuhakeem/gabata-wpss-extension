@@ -93,15 +93,21 @@ final class PaystackRefundStore {
         return is_array($row) ? $row : null;
     }
 
-    public static function processed_total_minor(string $transaction_id, string $environment): int {
+    public static function processed_total_minor(string $transaction_id, string $environment): ?int {
         global $wpdb;
         $table = self::table();
-        return (int)$wpdb->get_var($wpdb->prepare(
+        $amount = $wpdb->get_var($wpdb->prepare(
             "SELECT COALESCE(SUM(amount_minor), 0) FROM {$table}
              WHERE transaction_id = %s AND environment = %s AND status = 'processed'",
             $transaction_id,
             $environment
         ));
+        // COALESCE returns numeric zero for a valid empty result. NULL or a
+        // database error means the refund total is unknown and must fail closed.
+        if (null === $amount || !empty($wpdb->last_error)) {
+            return null;
+        }
+        return (int)$amount;
     }
 
     /**
