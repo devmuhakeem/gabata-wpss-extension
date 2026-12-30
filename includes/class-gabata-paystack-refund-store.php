@@ -79,7 +79,7 @@ final class PaystackRefundStore {
         return is_array($row) ? $row : null;
     }
 
-    public static function find_active(string $transaction_id, string $environment): ?array {
+    public static function find_active(string $transaction_id, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = $wpdb->get_row($wpdb->prepare(
@@ -90,6 +90,9 @@ final class PaystackRefundStore {
             $transaction_id,
             $environment
         ), ARRAY_A);
+        if (!empty($wpdb->last_error)) {
+            return false;
+        }
         return is_array($row) ? $row : null;
     }
 
@@ -114,7 +117,7 @@ final class PaystackRefundStore {
      * Match an identifier-free webhook only when exactly one attempt fits.
      * Never guess between repeated partial refunds of the same amount.
      */
-    public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): ?array {
+    public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $rows = $wpdb->get_results($wpdb->prepare(
@@ -125,7 +128,10 @@ final class PaystackRefundStore {
             $amount_minor,
             $environment
         ), ARRAY_A);
-        if (!is_array($rows) || 1 !== count($rows)) {
+        if (!empty($wpdb->last_error) || !is_array($rows)) {
+            return false;
+        }
+        if (1 !== count($rows)) {
             return null;
         }
         return $rows[0];
@@ -219,7 +225,7 @@ final class PaystackRefundStore {
      * An explicit merchant reference is authoritative; supplied Paystack IDs
      * must agree; identifier-free events must match exactly one attempt.
      */
-    public static function find_for_event_identifiers(string $transaction_reference, int $amount_minor, string $environment, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+    public static function find_for_event_identifiers(string $transaction_reference, int $amount_minor, string $environment, string $event_reference = '', string $paystack_refund_id = ''): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = null;
@@ -246,6 +252,9 @@ final class PaystackRefundStore {
             $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
         }
 
+        if (false === $row || !empty($wpdb->last_error)) {
+            return false;
+        }
         return is_array($row) ? $row : null;
     }
 
