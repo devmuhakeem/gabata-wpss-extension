@@ -243,6 +243,7 @@ final class PaystackRefundStore {
     }
 
     public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+        global $wpdb;
         $table = self::table();
         $row = self::find_for_event_identifiers(
             $transaction_reference, $amount_minor, $environment, $event_reference, $paystack_refund_id
