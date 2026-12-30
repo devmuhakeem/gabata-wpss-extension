@@ -767,6 +767,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $reference = sanitize_text_field(wp_unslash($_GET['wpss_paystack_return']));
         $verified = $this->process_payment($reference);
         if (!empty($verified['success'])) {
+            // A return URL is customer-facing, not a signed settlement webhook.
+            // Bind it to the authenticated customer just like REST confirmation.
+            $verified_customer_id = (int)($verified['metadata']['customer_id'] ?? 0);
+            if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id()) {
+                wp_safe_redirect(home_url('/'));
+                exit;
+            }
             $result = $this->settle_or_refund($verified);
             if (empty($result['success'])) {
                 wpss_log('Paystack return could not settle payment: ' . (string)($result['error'] ?? 'unknown error'), 'error');
