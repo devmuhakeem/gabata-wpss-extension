@@ -1,3 +1,10 @@
+## v0.2.8 bank-name selector
+- Open a needs-attention refund in Test mode and confirm the recovery form shows a bank-name dropdown populated from Paystack's Test Nigerian bank list.
+- Confirm selecting a bank submits its matching numeric ID; no manual bank-ID field should be present.
+- Confirm the list is cached per environment and that an unavailable/incomplete list disables the retry control with a clear notice.
+- Confirm the customer account number is still submitted only to Paystack and is not saved or logged.
+- Confirm the existing refund is retried only once and normal webhook reconciliation remains unchanged.
+
 ## v0.2.7 paginated bank-list validation
 - Confirm the validator requests `perPage=100` and follows Paystack's reported `meta.pageCount` pages.
 - Confirm a bank on a later page is accepted, while an unknown ID is rejected without sending a refund retry.
