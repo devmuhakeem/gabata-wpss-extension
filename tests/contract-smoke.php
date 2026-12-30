@@ -162,5 +162,13 @@ namespace {
         || strpos($gateway_source, 'refund_account_details') === false) {
         throw new \RuntimeException('Needs-attention recovery endpoint or duplicate-protection logic is missing.');
     }
+    foreach (array('validate_paystack_bank_id', 'bank?country=nigeria&use_cursor=false', 'get_error_data', 'http_status', 'local refund record did not confirm the update') as $required) {
+        if (strpos($gateway_source, $required) === false) {
+            throw new \\RuntimeException('Missing recovery diagnostics or bank validation safeguard: ' . $required);
+        }
+    }
+    if (strpos($gateway_source, 'Paystack rejected the retry (HTTP') === false) {
+        throw new \\RuntimeException('The actual Paystack retry rejection must be preserved for administrator diagnostics.');
+    }
     echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }
