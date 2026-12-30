@@ -1,7 +1,8 @@
 ## 0.2.9
 - Align plugin header, stable tag, project documentation, and CI installable-package naming.
 - Derive the ZIP filename and uploaded artifact name from the plugin header version instead of a stale hard-coded version.
-- Add a smoke check that verifies plugin/readme version consistency and the version-driven package workflow.
+- Add smoke checks for plugin/readme version consistency, version-driven package workflow, and terminal refund-state ordering.
+- Prevent delayed `refund.failed` events from downgrading a locally processed refund; a later `refund.processed` event can still resolve a prior failed state.
 - Update staging verification notes to reflect the completed v0.2.8 refund recovery and reconciliation tests.
 
 ## 0.2.8
