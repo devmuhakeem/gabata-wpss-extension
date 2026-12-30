@@ -143,6 +143,11 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Enter a valid 10-digit customer account number and Paystack bank ID.', 'gabata-wpss-extensions'));
         }
 
+        $bank_check = $this->validate_paystack_bank_id($bank_id);
+        if (is_wp_error($bank_check)) {
+            return array('success' => false, 'error' => $bank_check->get_error_message());
+        }
+
         $attempt = PaystackRefundStore::find_by_reference($refund_reference, $environment);
         if (!is_array($attempt) || 'needs-attention' !== (string)($attempt['status'] ?? '')) {
             return array('success' => false, 'error' => __('This refund is not available for recovery in the currently selected Paystack environment.', 'gabata-wpss-extensions'));
@@ -178,9 +183,15 @@ final class PaystackGateway extends AbstractPaymentGateway {
             ));
             $response = $this->api_request($endpoint, $payload, 'POST');
             $recovered_by_lookup = false;
+            $retry_error_message = '';
+            $retry_http_status = 0;
             if (is_wp_error($response)) {
-                // A timeout can occur after Paystack accepted the retry. Inspect
-                // the same refund ID; never send a second retry automatically.
+                // Preserve the actual rejection for the administrator, but first
+                // inspect the same refund ID because a timeout can happen after
+                // Paystack accepted the request. Never submit a second POST.
+                $retry_error_message = $response->get_error_message();
+                $error_data = $response->get_error_data();
+                $retry_http_status = is_array($error_data) ? (int)($error_data['http_status'] ?? 0) : 0;
                 $response = $this->api_request('refund/' . rawurlencode($paystack_refund_id), array(), 'GET');
                 $recovered_by_lookup = true;
                 if (is_wp_error($response)) {
@@ -206,10 +217,19 @@ final class PaystackGateway extends AbstractPaymentGateway {
             if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
                 return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned an unrecognized refund status. The attempt remains locked for review.', 'gabata-wpss-extensions'));
             }
-            PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id, true);
+            if (!PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id, true)) {
+                return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned a status, but GABATA could not persist it. The refund remains locked for administrator review.', 'gabata-wpss-extensions'));
+            }
+            $persisted_attempt = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+            if (!is_array($persisted_attempt) || $status !== (string)($persisted_attempt['status'] ?? '')) {
+                return array('success' => false, 'status' => 'retrying', 'error' => __('Paystack returned a status, but the local refund record did not confirm the update. The attempt remains locked for review.', 'gabata-wpss-extensions'));
+            }
 
             if ('needs-attention' === $status || 'failed' === $status) {
-                return array('success' => false, 'status' => $status, 'error' => __('Paystack has not accepted the refund for processing. Review its status before another attempt.', 'gabata-wpss-extensions'));
+                $diagnostic = '' !== $retry_error_message
+                    ? sprintf(__('Paystack rejected the retry (HTTP %1$s): %2$s. Its latest refund status is %3$s.', 'gabata-wpss-extensions'), $retry_http_status > 0 ? (string)$retry_http_status : __('unknown', 'gabata-wpss-extensions'), $retry_error_message, $status)
+                    : __('Paystack has not accepted the refund for processing. Review its status before another attempt.', 'gabata-wpss-extensions');
+                return array('success' => false, 'status' => $status, 'error' => $diagnostic);
             }
             return array(
                 'success' => true,
@@ -756,13 +776,39 @@ final class PaystackGateway extends AbstractPaymentGateway {
         );
         if ('GET' !== $method) $args['body'] = wp_json_encode($data);
         $response = wp_safe_remote_request(self::API . ltrim($endpoint, '/'), $args);
-        if (is_wp_error($response)) return new WP_Error('paystack_http_error', __('Could not connect to Paystack. Please retry.', 'gabata-wpss-extensions'));
+        if (is_wp_error($response)) return new WP_Error('paystack_http_error', __('Could not connect to Paystack. The request outcome may be unknown; check the refund in Paystack before retrying.', 'gabata-wpss-extensions'));
         $status = (int)wp_remote_retrieve_response_code($response);
         $body = json_decode(wp_remote_retrieve_body($response), true);
         if ($status < 200 || $status >= 300 || !is_array($body) || empty($body['status'])) {
             $message = is_array($body) && !empty($body['message']) ? sanitize_text_field((string)$body['message']) : __('Unexpected Paystack response.', 'gabata-wpss-extensions');
-            return new WP_Error('paystack_api_error', $message);
+            $error = new WP_Error('paystack_api_error', $message);
+            $error->add_data(array('http_status' => $status), 'paystack_api_error');
+            return $error;
         }
         return $body;
+    }
+
+    /**
+     * Confirm that the supplied numeric ID belongs to a Nigerian bank in Paystack.
+     * The bank-list response is read-only; no customer account details are sent.
+     */
+    private function validate_paystack_bank_id(string $bank_id) {
+        $response = $this->api_request('bank?country=nigeria&use_cursor=false', array(), 'GET');
+        if (is_wp_error($response)) {
+            return new WP_Error('paystack_bank_lookup_failed', sprintf(
+                __('Could not verify the bank ID with Paystack: %s', 'gabata-wpss-extensions'),
+                $response->get_error_message()
+            ));
+        }
+        $banks = $response['data'] ?? array();
+        if (!is_array($banks)) {
+            return new WP_Error('paystack_bank_list_invalid', __('Paystack returned an invalid Nigerian bank list. No refund retry was sent.', 'gabata-wpss-extensions'));
+        }
+        foreach ($banks as $bank) {
+            if (is_array($bank) && (string)($bank['id'] ?? '') === $bank_id) {
+                return true;
+            }
+        }
+        return new WP_Error('paystack_bank_id_invalid', __('The supplied bank ID was not found in Paystack’s Nigerian bank list. No refund retry was sent.', 'gabata-wpss-extensions'));
     }
 }
