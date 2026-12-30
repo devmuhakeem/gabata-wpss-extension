@@ -138,6 +138,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
         return array(
             'success' => true,
             'transaction_id' => (string)$data['id'],
+            'transaction_reference' => $returned_reference,
+            'amount_minor' => $amount_minor,
+            'environment' => $expected_domain,
             'amount' => (float)$amount_minor / 100,
             'currency' => 'NGN',
             'metadata' => $meta,
@@ -557,10 +560,42 @@ final class PaystackGateway extends AbstractPaymentGateway {
      */
     private function settle_or_refund(array $verified): array {
         $transaction_id = (string)($verified['transaction_id'] ?? '');
+        $transaction_reference = (string)($verified['transaction_reference'] ?? '');
         $metadata = (array)($verified['metadata'] ?? array());
         $buyer_id = (int)($metadata['customer_id'] ?? 0);
-        if ('' === $transaction_id || $buyer_id <= 0) {
-            return array('success' => false, 'error' => __('Verified payment is missing its WPSS transaction or buyer details.', 'gabata-wpss-extensions'));
+        $environment = (string)($verified['environment'] ?? '');
+        $amount_minor = (int)($verified['amount_minor'] ?? 0);
+        if ('' === $transaction_id || !ctype_digit($transaction_id)
+            || '' === $transaction_reference || $buyer_id <= 0
+            || !in_array($environment, array('test', 'live'), true) || $amount_minor <= 0) {
+            return array('success' => false, 'error' => __('Verified payment is missing its WPSS transaction, reference, buyer, amount, or environment details.', 'gabata-wpss-extensions'));
+        }
+
+        $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
+        $existing_refund = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+
+        // A previously initiated automatic refund takes precedence over settlement.
+        // This persistent check survives transient expiry and protects replays.
+        if (is_array($existing_refund)) {
+            $existing_status = (string)($existing_refund['status'] ?? '');
+            if (in_array($existing_status, array('initiating', 'pending', 'processing', 'needs-attention', 'retrying', 'processed'), true)) {
+                return array(
+                    'success' => true,
+                    'refunded' => true,
+                    'refund_status' => $existing_status,
+                    'message' => __('An automatic refund attempt already exists for this payment. GABATA will not attempt settlement or submit another refund.', 'gabata-wpss-extensions'),
+                );
+            }
+            if ('failed' === $existing_status) {
+                // A failed rail refund is not permission to issue another automatic
+                // refund. Settlement may still succeed; otherwise an administrator
+                // must review the failed attempt.
+                $failed_attempt_exists = true;
+            } else {
+                $failed_attempt_exists = false;
+            }
+        } else {
+            $failed_attempt_exists = false;
         }
 
         $service = new CheckoutIntentService();
@@ -577,55 +612,130 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return $result;
         }
 
-        $refund_state_key = 'gabata_paystack_unsettled_' . md5($transaction_id);
-        if (get_transient($refund_state_key)) {
+        if ($failed_attempt_exists) {
             return array(
-                'success' => true,
-                'refunded' => true,
-                'refund_status' => 'pending',
-                'message' => __('An automatic refund request for this payment was already accepted by Paystack.', 'gabata-wpss-extensions'),
+                'success' => false,
+                'error' => __('The previous automatic Paystack refund failed. No duplicate refund was submitted; administrator review is required.', 'gabata-wpss-extensions'),
+                'settlement_error' => (string)($result['error'] ?? ''),
             );
         }
 
         $refund_result = null;
-        $refund_succeeded = false;
-        $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
+        $refund_completed = false;
+        $refund_attempt_created = false;
         $service->refund_unsettled(
             self::ID,
             $transaction_id,
-            function () use ($transaction_id, &$refund_result, &$refund_succeeded, $refund_reference): bool {
+            function () use (
+                $transaction_id,
+                $transaction_reference,
+                $amount_minor,
+                $environment,
+                $refund_reference,
+                &$refund_result,
+                &$refund_completed,
+                &$refund_attempt_created
+            ): bool {
+                // Persist the deterministic attempt BEFORE the Paystack POST.
+                if (!PaystackRefundStore::create(array(
+                    'transaction_id' => $transaction_id,
+                    'transaction_reference' => $transaction_reference,
+                    'refund_reference' => $refund_reference,
+                    'amount_minor' => $amount_minor,
+                    'environment' => $environment,
+                ))) {
+                    $existing = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+                    if (!is_array($existing)) {
+                        $refund_result = array('success' => false, 'error' => __('Could not persist the automatic refund attempt. No Paystack request was sent.', 'gabata-wpss-extensions'));
+                        return false;
+                    }
+                    $refund_result = array(
+                        'success' => false,
+                        'status' => (string)($existing['status'] ?? 'initiating'),
+                        'error' => __('An automatic refund attempt already exists. No second Paystack request was sent.', 'gabata-wpss-extensions'),
+                    );
+                    return false;
+                }
+                $refund_attempt_created = true;
+
                 $refund_result = $this->request_refund(
                     $transaction_id,
                     null,
                     __('Automatic refund: verified payment could not be matched to a valid WP Sell Services checkout.', 'gabata-wpss-extensions'),
                     $refund_reference
                 );
-                $refund_succeeded = !empty($refund_result['success']);
-                if ($refund_succeeded) {
-                    set_transient('gabata_paystack_unsettled_' . md5($transaction_id), 1, WEEK_IN_SECONDS);
+
+                if (empty($refund_result['success'])) {
+                    // The outcome may be unknown. Keep the durable initiating
+                    // record and never blindly submit another POST on a replay.
+                    return false;
                 }
-                return $refund_succeeded;
+
+                $response_reference = (string)($refund_result['refund_reference'] ?? '');
+                $response_transaction_reference = (string)($refund_result['transaction_reference'] ?? '');
+                $response_amount_minor = (int)($refund_result['amount_minor'] ?? 0);
+                $response_currency = strtoupper((string)($refund_result['currency'] ?? ''));
+                $response_domain = (string)($refund_result['domain'] ?? '');
+                $paystack_refund_id = (string)($refund_result['paystack_refund_id'] ?? '');
+                $status = (string)($refund_result['status'] ?? '');
+
+                if (!hash_equals($refund_reference, $response_reference)
+                    || !hash_equals($transaction_reference, $response_transaction_reference)
+                    || $response_amount_minor !== $amount_minor
+                    || 'NGN' !== $response_currency
+                    || ('' !== $response_domain && $response_domain !== $environment)
+                    || '' === $paystack_refund_id || !ctype_digit($paystack_refund_id)
+                    || !in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
+                    $refund_result = array('success' => false, 'status' => 'initiating', 'error' => __('Paystack response did not match the persisted automatic refund attempt. The attempt is held for manual review.', 'gabata-wpss-extensions'));
+                    return false;
+                }
+
+                if (!PaystackRefundStore::update($refund_reference, $environment, $status, $paystack_refund_id)) {
+                    $refund_result = array('success' => false, 'status' => 'initiating', 'error' => __('Paystack responded, but GABATA could not persist the refund status. The attempt is held for manual review.', 'gabata-wpss-extensions'));
+                    return false;
+                }
+                $persisted = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+                if (!is_array($persisted) || $status !== (string)($persisted['status'] ?? '')) {
+                    $refund_result = array('success' => false, 'status' => 'initiating', 'error' => __('GABATA could not confirm the persisted automatic refund status. Manual review is required.', 'gabata-wpss-extensions'));
+                    return false;
+                }
+
+                // WPSS only sets its own refunded-unsettled guard when this
+                // callback returns true. Therefore only Paystack "processed"
+                // may return true here; pending/processing are not completion.
+                $refund_completed = 'processed' === $status;
+                return $refund_completed;
             }
         );
 
-        if ($refund_succeeded) {
+        if ($refund_completed) {
             return array(
                 'success' => true,
                 'refunded' => true,
-                'refund_status' => (string)($refund_result['status'] ?? 'pending'),
-                'message' => __('Payment could not be matched to the checkout. Paystack accepted an automatic refund request.', 'gabata-wpss-extensions'),
+                'refund_status' => 'processed',
+                'message' => __('Paystack confirmed the automatic refund as processed.', 'gabata-wpss-extensions'),
+                'refund' => $refund_result,
+            );
+        }
+
+        if ($refund_attempt_created && is_array($refund_result) && !empty($refund_result['success'])) {
+            return array(
+                'success' => true,
+                'refunded' => true,
+                'refund_status' => (string)($refund_result['status'] ?? 'initiating'),
+                'message' => __('The automatic refund is tracked by GABATA but is not yet complete. WPSS settlement is blocked while the refund is unresolved.', 'gabata-wpss-extensions'),
                 'refund' => $refund_result,
             );
         }
 
         wpss_log(
-            sprintf('Paystack transaction %s could not be settled and its automatic refund was not confirmed as accepted. Manual review is required. Settlement error: %s', $transaction_id, (string)($result['error'] ?? 'unknown')),
+            sprintf('Paystack transaction %s could not be settled and its automatic refund is not confirmed processed. Manual review may be required. Settlement error: %s', $transaction_id, (string)($result['error'] ?? 'unknown')),
             'error'
         );
 
         return array(
             'success' => false,
-            'error' => __('Payment could not be matched to the checkout and the automatic refund request failed. Admin review is required.', 'gabata-wpss-extensions'),
+            'error' => __('Payment could not be matched to the checkout. The automatic refund is unresolved or failed; administrator review is required.', 'gabata-wpss-extensions'),
             'settlement_error' => (string)($result['error'] ?? ''),
             'refund_error' => (string)($refund_result['error'] ?? ''),
         );
@@ -748,6 +858,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
             // Stable for repeated delivery of the same payload if Paystack omits
             // refund_reference; WPSS also deduplicates this identifier per order.
             $refund_id = 'gabata_evt_' . substr(hash('sha256', $transaction_reference . '|' . $amount_minor . '|' . wp_json_encode($data)), 0, 32);
+        }
+
+        if (0 === strpos((string)$stored['refund_reference'], 'gabata_unsettled_')) {
+            set_transient('wpss_unsettled_' . md5(self::ID . '|' . (string)$transaction['id']), 1, WEEK_IN_SECONDS);
         }
 
         do_action(
