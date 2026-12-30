@@ -143,7 +143,7 @@ namespace {
     }
     $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
     foreach (array("add_action('admin_notices'", 'render_recovery_notice', 'set_transient', 'get_transient', 'delete_transient', 'redirect_with_notice', '5 * MINUTE_IN_SECONDS') as $required) {
-        if (strpos($admin_source, $required) === false) throw new \\RuntimeException('Recovery results must use one-time global admin notices.');
+        if (strpos($admin_source, $required) === false) throw new \RuntimeException('Recovery results must use one-time global admin notices.');
     }
     if (strpos($admin_source, 'account_number') === false || strpos($admin_source, 'preg_replace') === false) {
         throw new \\RuntimeException('Recovery notice handling must redact potential account details.');
