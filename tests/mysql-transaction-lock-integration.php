@@ -77,10 +77,20 @@ try {
         'First independent MySQL connection should acquire the transaction lock.'
     );
 
+    // WPSS can call back into the gateway while the outer GABATA settlement
+    // lock is held. MySQL 8 permits the same connection to acquire the same
+    // named lock recursively; one release must leave the outer hold intact.
+    $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
+    lock_assert(
+        PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        'The owning connection should be able to reacquire its own transaction lock recursively.'
+    );
+    PaystackRefundStore::release_transaction_lock('70000012', 'test');
+
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($second);
     lock_assert(
         !PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
-        'Second independent MySQL connection must not acquire a lock already held by the first.'
+        'Second independent MySQL connection must remain blocked while the first connection retains its outer lock.'
     );
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
