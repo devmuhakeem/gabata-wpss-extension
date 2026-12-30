@@ -162,7 +162,7 @@ namespace {
         || strpos($gateway_source, 'refund_account_details') === false) {
         throw new \RuntimeException('Needs-attention recovery endpoint or duplicate-protection logic is missing.');
     }
-    foreach (array('validate_paystack_bank_id', 'bank?country=nigeria&use_cursor=false', 'get_error_data', 'http_status', 'local refund record did not confirm the update') as $required) {
+    foreach (array('validate_paystack_bank_id', 'bank?country=nigeria&use_cursor=false&perPage=100&page=', 'get_error_data', 'http_status', 'local refund record did not confirm the update', 'pageCount', 'complete Nigerian bank list') as $required) {
         if (strpos($gateway_source, $required) === false) {
             throw new \RuntimeException('Missing recovery diagnostics or bank validation safeguard: ' . $required);
         }
