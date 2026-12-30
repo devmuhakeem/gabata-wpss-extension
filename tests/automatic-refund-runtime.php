@@ -333,5 +333,48 @@ namespace {
     runtime_assert(is_array($bound) && 'processed' === $bound['status'], 'Matching merchant reference should permit first-time Paystack ID binding.');
     runtime_assert('90012' === $GLOBALS['wpdb']->rows[$unbound_reference]['paystack_refund_id'], 'First-time Paystack refund ID was not stored.');
 
+    // Case 8: the full webhook handler must reject a refund ID that conflicts with its merchant reference.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['actions'] = array();
+    $GLOBALS['transients'] = array();
+    $handler_reference = 'gabata_unsettled_' . substr(hash('sha256', 'paystack|70000006'), 0, 32);
+    $handler_transaction_reference = 'gabata_ffffffff-ffff-4fff-8fff-ffffffffffff';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000006',
+        'transaction_reference' => $handler_transaction_reference,
+        'refund_reference' => $handler_reference,
+        'amount_minor' => 5000,
+        'environment' => 'test',
+    )), 'Could not seed handler-level conflicting-identifier test.');
+    PaystackRefundStore::update($handler_reference, 'test', 'pending', '90013');
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000006,
+            'reference' => $handler_transaction_reference,
+            'status' => 'reversed',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 5000,
+        )),
+    );
+    $handler_conflict = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90014,
+            'reference' => $handler_reference,
+            'transaction_reference' => $handler_transaction_reference,
+            'amount' => 5000,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(!empty($handler_conflict['success']) && !empty($handler_conflict['unmatched']), 'Conflicting refund webhook should be acknowledged as unmatched without reconciliation.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'Conflicting refund webhook must not emit WPSS reconciliation.');
+    runtime_assert('pending' === $GLOBALS['wpdb']->rows[$handler_reference]['status'], 'Conflicting refund webhook must not change the stored refund status.');
+    runtime_assert('90013' === $GLOBALS['wpdb']->rows[$handler_reference]['paystack_refund_id'], 'Conflicting refund webhook must not overwrite the stored Paystack refund ID.');
+    runtime_assert(1 === count($GLOBALS['http_requests']), 'Handler must verify the original transaction before rejecting the conflicting refund identifiers.');
+
     echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, and strict refund webhook identifier matching.\n";
 }
