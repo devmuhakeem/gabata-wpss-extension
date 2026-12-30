@@ -207,18 +207,17 @@ final class PaystackRefundStore {
         return false !== $wpdb->query($wpdb->prepare($sql, $args));
     }
 
-    public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+    /**
+     * Read-only strict event lookup used to obtain the transaction lock key.
+     * An explicit merchant reference is authoritative; supplied Paystack IDs
+     * must agree; identifier-free events must match exactly one attempt.
+     */
+    public static function find_for_event_identifiers(string $transaction_reference, int $amount_minor, string $environment, string $event_reference = '', string $paystack_refund_id = ''): ?array {
         global $wpdb;
         $table = self::table();
         $row = null;
 
-        // Prefer exact identifiers, while also constraining the match to the
-        // transaction and amount represented by this webhook.
         if ('' !== $event_reference) {
-            // The merchant reference is authoritative when supplied. If a
-            // Paystack refund ID is also present, it must match the stored ID,
-            // or the record must not have an ID yet. Never fall back to an ID
-            // lookup when an explicit merchant reference failed to match.
             $query = "SELECT * FROM {$table}
                       WHERE refund_reference = %s AND transaction_reference = %s
                       AND amount_minor = %d AND environment = %s";
@@ -234,18 +233,20 @@ final class PaystackRefundStore {
                 "SELECT * FROM {$table}
                  WHERE paystack_refund_id = %s AND transaction_reference = %s
                  AND amount_minor = %d AND environment = %s LIMIT 1",
-                $paystack_refund_id,
-                $transaction_reference,
-                $amount_minor,
-                $environment
+                $paystack_refund_id, $transaction_reference, $amount_minor, $environment
             ), ARRAY_A);
-        }
-
-        // If Paystack supplied an identifier but it did not match, do not
-        // silently fall back to a weaker transaction+amount match.
-        if (!is_array($row) && '' === $event_reference && '' === $paystack_refund_id) {
+        } else {
             $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
         }
+
+        return is_array($row) ? $row : null;
+    }
+
+    public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+        $table = self::table();
+        $row = self::find_for_event_identifiers(
+            $transaction_reference, $amount_minor, $environment, $event_reference, $paystack_refund_id
+        );
         if (!is_array($row)) {
             return null;
         }
