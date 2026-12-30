@@ -25,7 +25,22 @@ namespace {
     function is_wp_error($value) { return $value instanceof \WP_Error; }
     function wpss_log($message, $level = 'info') {}
     function set_transient($key, $value, $expiration) { $GLOBALS['transients'][$key] = $value; }
-    function do_action($hook, ...$args) { $GLOBALS['actions'][] = array($hook, $args); }
+    function do_action($hook, ...$args) {
+        $held_during_action = \\WPSellServices\\Services\\OrderService::$held;
+        $nested_lock_checks = array();
+        if ('wpss_gateway_refund_received' === $hook) {
+            foreach (array_keys($held_during_action) as $order_id) {
+                $nested_lock_checks[$order_id] = \\WPSellServices\\Services\\OrderService::acquire_refund_lock((int)$order_id);
+                if ($nested_lock_checks[$order_id]) {
+                    \\WPSellServices\\Services\\OrderService::release_refund_lock((int)$order_id);
+                }
+            }
+        }
+        $GLOBALS['actions'][] = array($hook, $args, array(
+            'held_during_action' => $held_during_action,
+            'nested_lock_checks' => $nested_lock_checks,
+        ));
+    }
     function wp_safe_remote_request($url, $args) {
         $GLOBALS['http_requests'][] = array($url, $args);
         if (!count($GLOBALS['http_queue'])) return new \WP_Error('no_mock', 'No mocked HTTP response.');
@@ -60,6 +75,10 @@ namespace {
     final class RuntimeRefundDb {
         public string $prefix = 'wp_';
         public array $rows = array();
+        public array $wpss_order_rows = array();
+        public string $last_error = '';
+        public bool $wpss_table_missing = false;
+        public bool $wpss_lookup_error = false;
         public function prepare($query, ...$args) {
             if (1 === count($args) && is_array($args[0])) $args = $args[0];
             $i = 0;
@@ -71,7 +90,7 @@ namespace {
         public function get_var($query) {
             if (false !== strpos($query, 'GET_LOCK')) return !empty($GLOBALS['simulate_lock_unavailable']) ? '0' : '1';
             if (false !== strpos($query, 'RELEASE_LOCK')) return '1';
-            if (false !== strpos($query, 'SHOW TABLES LIKE')) return 'wp_wpss_orders';
+            if (false !== strpos($query, 'SHOW TABLES LIKE')) return $this->wpss_table_missing ? null : 'wp_wpss_orders';
             if (false !== strpos($query, 'SUM(refunded_amount)')) return (string)($GLOBALS['wpss_recorded_refund_minor'] ?? 0) / 100;
             if (false !== strpos($query, 'SUM(amount_minor)')) {
                 preg_match("/transaction_id = '([^']+)'/", $query, $tx);
@@ -122,6 +141,21 @@ namespace {
             return $matches[0] ?? null;
         }
         public function get_results($query, $format = null) {
+            if (false !== strpos($query, 'FROM wp_wpss_orders')) {
+                if ($this->wpss_lookup_error) {
+                    $this->last_error = 'Simulated WPSS order lookup failure';
+                    return null;
+                }
+                preg_match_all("/'([^']+)'/", $query, $ids);
+                $matches = array();
+                foreach ($this->wpss_order_rows as $row) {
+                    if (in_array((string)$row['transaction_id'], $ids[1] ?? array(), true)) {
+                        $matches[] = array('id' => (int)$row['id']);
+                    }
+                }
+                usort($matches, static fn($a, $b) => $a['id'] <=> $b['id']);
+                return $matches;
+            }
             return array_slice($this->matching_rows($query), 0, 2);
         }
         public function query($query) {
@@ -162,6 +196,32 @@ namespace WPSellServices\Checkout {
         public function refund_unsettled(string $gateway_id, string $transaction_id, callable $callback): void {
             self::$refund_callback_calls++;
             self::$last_refund_callback_result = (bool)$callback();
+        }
+    }
+}
+namespace WPSellServices\Services {
+    class OrderService {
+        public static array $held = array();
+        public static array $acquire_calls = array();
+        public static array $release_calls = array();
+        public static int $fail_order_id = 0;
+        public static function acquire_refund_lock(int $order_id): bool {
+            self::$acquire_calls[] = $order_id;
+            if (self::$fail_order_id === $order_id) return false;
+            self::$held[$order_id] = (self::$held[$order_id] ?? 0) + 1;
+            return true;
+        }
+        public static function release_refund_lock(int $order_id): void {
+            self::$release_calls[] = $order_id;
+            if (!isset(self::$held[$order_id])) return;
+            self::$held[$order_id]--;
+            if (self::$held[$order_id] <= 0) unset(self::$held[$order_id]);
+        }
+        public static function reset(): void {
+            self::$held = array();
+            self::$acquire_calls = array();
+            self::$release_calls = array();
+            self::$fail_order_id = 0;
         }
     }
 }
