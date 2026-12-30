@@ -119,14 +119,27 @@ final class PaystackGateway extends AbstractPaymentGateway {
         if (is_wp_error($response)) return array('success' => false, 'error' => $response->get_error_message());
         $data = $response['data'] ?? array();
         $meta = $data['metadata']['wpss'] ?? array();
-        if ('success' !== ($data['status'] ?? '') || !is_array($meta) || empty($meta['customer_id'])) {
-            return array('success' => false, 'error' => __('Paystack has not verified a successful payment with valid WPSS metadata.', 'gabata-wpss-extensions'));
+        $expected_domain = $this->is_test_mode() ? 'test' : 'live';
+        $returned_reference = (string)($data['reference'] ?? '');
+        $returned_domain = strtolower((string)($data['domain'] ?? ''));
+        $amount_minor = (int)($data['amount'] ?? 0);
+        if ('success' !== strtolower((string)($data['status'] ?? ''))
+            || !is_array($meta)
+            || !isset($meta['customer_id'])
+            || (int)$meta['customer_id'] <= 0
+            || !hash_equals($payment_id, $returned_reference)
+            || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))
+            || $amount_minor <= 0
+            || $expected_domain !== $returned_domain
+            || empty($data['id'])
+            || !ctype_digit((string)$data['id'])) {
+            return array('success' => false, 'error' => __('Paystack transaction verification did not match the expected reference, NGN currency, configured environment, positive amount, and WPSS customer metadata.', 'gabata-wpss-extensions'));
         }
         return array(
             'success' => true,
-            'transaction_id' => (string)($data['id'] ?? $payment_id),
-            'amount' => (float)($data['amount'] ?? 0) / 100,
-            'currency' => strtoupper((string)($data['currency'] ?? '')),
+            'transaction_id' => (string)$data['id'],
+            'amount' => (float)$amount_minor / 100,
+            'currency' => 'NGN',
             'metadata' => $meta,
         );
     }
