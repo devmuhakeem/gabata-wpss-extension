@@ -89,19 +89,33 @@ namespace {
             $this->rows[$data['refund_reference']] = $data;
             return 1;
         }
-        public function get_row($query, $format = null) {
-            if (!preg_match("/refund_reference = '([^']+)'/", $query, $m)) return null;
-            $ref = $m[1];
-            if (!isset($this->rows[$ref])) return null;
-            if (preg_match("/environment = '([^']+)'/", $query, $e) && $this->rows[$ref]['environment'] !== $e[1]) return null;
-            if (preg_match("/transaction_reference = '([^']+)'/", $query, $t) && $this->rows[$ref]['transaction_reference'] !== $t[1]) return null;
-            if (preg_match('/amount_minor = ([0-9]+)/', $query, $a) && (int)$this->rows[$ref]['amount_minor'] !== (int)$a[1]) return null;
-            if (preg_match("/paystack_refund_id = '([^']+)'/", $query, $p)) {
-                $stored_id = (string)$this->rows[$ref]['paystack_refund_id'];
-                $allows_empty_id = false !== strpos($query, "OR paystack_refund_id = ''");
-                if ($stored_id !== $p[1] && !($allows_empty_id && '' === $stored_id)) return null;
+        private function matching_rows($query) {
+            $matches = array();
+            preg_match("/refund_reference = '([^']+)'/", $query, $ref);
+            preg_match("/paystack_refund_id = '([^']+)'/", $query, $paystack_id);
+            preg_match("/environment = '([^']+)'/", $query, $environment);
+            preg_match("/transaction_reference = '([^']+)'/", $query, $transaction_reference);
+            preg_match('/amount_minor = ([0-9]+)/', $query, $amount);
+            $allows_empty_id = false !== strpos($query, "OR paystack_refund_id = ''");
+            foreach ($this->rows as $row) {
+                if (!empty($ref[1]) && $row['refund_reference'] !== $ref[1]) continue;
+                if (!empty($paystack_id[1])) {
+                    $stored_id = (string)($row['paystack_refund_id'] ?? '');
+                    if ($stored_id !== $paystack_id[1] && !($allows_empty_id && '' === $stored_id)) continue;
+                }
+                if (!empty($environment[1]) && $row['environment'] !== $environment[1]) continue;
+                if (!empty($transaction_reference[1]) && $row['transaction_reference'] !== $transaction_reference[1]) continue;
+                if (!empty($amount[1]) && (int)$row['amount_minor'] !== (int)$amount[1]) continue;
+                $matches[] = $row;
             }
-            return $this->rows[$ref];
+            return $matches;
+        }
+        public function get_row($query, $format = null) {
+            $matches = $this->matching_rows($query);
+            return $matches[0] ?? null;
+        }
+        public function get_results($query, $format = null) {
+            return array_slice($this->matching_rows($query), 0, 2);
         }
         public function query($query) {
             if (preg_match('/SET wpss_order_id = ([0-9]+)/', $query, $order)
@@ -618,6 +632,81 @@ namespace {
     runtime_assert(0 === count($GLOBALS['http_requests']), 'A request without the transaction lock must not contact Paystack.');
     runtime_assert(empty($GLOBALS['wpdb']->rows), 'A request without the transaction lock must not create a refund attempt.');
     $GLOBALS['simulate_lock_unavailable'] = false;
+
+    // Case 14: settlement must fail closed when another operation owns the transaction lock.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array();
+    $before_settle_calls = CheckoutIntentService::$settle_calls;
+    $before_refund_callbacks = CheckoutIntentService::$refund_callback_calls;
+    $GLOBALS['simulate_lock_unavailable'] = true;
+    $blocked_settlement = $method->invoke($gateway, verified_payment());
+    runtime_assert(empty($blocked_settlement['success']) && !empty($blocked_settlement['retryable']), 'Settlement must return a retryable failure when its transaction lock is unavailable.');
+    runtime_assert($before_settle_calls === CheckoutIntentService::$settle_calls, 'Settlement must not call WPSS when the GABATA transaction lock is unavailable.');
+    runtime_assert($before_refund_callbacks === CheckoutIntentService::$refund_callback_calls, 'Settlement must not enter WPSS refund_unsettled when the GABATA transaction lock is unavailable.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'Settlement lock contention must not contact Paystack.');
+    $GLOBALS['simulate_lock_unavailable'] = false;
+
+    // Case 15: a processed webhook must not update GABATA or WPSS while the same lock is unavailable.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array();
+    $GLOBALS['actions'] = array();
+    $blocked_webhook_reference = 'gabata_refund_lock_contention_000000000000000000000000';
+    $blocked_webhook_transaction_reference = 'gabata_cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000012',
+        'transaction_reference' => $blocked_webhook_transaction_reference,
+        'refund_reference' => $blocked_webhook_reference,
+        'amount_minor' => 2500,
+        'environment' => 'test',
+    )), 'Could not seed webhook lock-contention test.');
+    PaystackRefundStore::update($blocked_webhook_reference, 'test', 'pending', '90051');
+    $GLOBALS['simulate_lock_unavailable'] = true;
+    $blocked_webhook = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90051,
+            'reference' => $blocked_webhook_reference,
+            'transaction_reference' => $blocked_webhook_transaction_reference,
+            'amount' => 2500,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(empty($blocked_webhook['success']) && !empty($blocked_webhook['retryable']), 'Processed webhook must return retryable failure when its transaction lock is unavailable.');
+    runtime_assert('pending' === $GLOBALS['wpdb']->rows[$blocked_webhook_reference]['status'], 'Blocked processed webhook must not change the stored refund state.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'Blocked processed webhook must not emit the WPSS refund action.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'Blocked processed webhook must not verify or reconcile the transaction while lock is unavailable.');
+    $GLOBALS['simulate_lock_unavailable'] = false;
+
+    // Case 16: the same processed webhook succeeds after the lock becomes available.
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000012,
+            'reference' => $blocked_webhook_transaction_reference,
+            'status' => 'reversed',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 2500,
+        )),
+    );
+    $retried_webhook = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90051,
+            'reference' => $blocked_webhook_reference,
+            'transaction_reference' => $blocked_webhook_transaction_reference,
+            'amount' => 2500,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(!empty($retried_webhook['success']), 'Processed webhook should reconcile after the lock becomes available.');
+    runtime_assert('processed' === $GLOBALS['wpdb']->rows[$blocked_webhook_reference]['status'], 'Retried webhook did not persist the processed status.');
+    runtime_assert(1 === count($GLOBALS['actions']), 'Retried processed webhook should emit exactly one WPSS reconciliation action.');
 
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
