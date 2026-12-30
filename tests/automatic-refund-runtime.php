@@ -140,7 +140,7 @@ namespace {
         paystack_response(array('id' => 90001, 'reference' => automatic_refund_reference(), 'transaction_reference' => verified_payment()['transaction_reference'], 'amount' => 12500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending')),
     );
     $first = $method->invoke($gateway, verified_payment());
-    runtime_assert(!empty($first['success']) && 'pending' === $first['refund_status'], 'Pending automatic refund must be tracked but not treated as completed.');
+    runtime_assert(!empty($first['success']) && 'pending' === $first['refund_status'], 'Pending automatic refund must be tracked but not treated as completed. Actual result: ' . var_export($first, true) . ' Stored rows: ' . var_export($GLOBALS['wpdb']->rows, true) . ' HTTP requests: ' . count($GLOBALS['http_requests']));
     runtime_assert('pending' === $GLOBALS['wpdb']->rows[automatic_refund_reference()]['status'], 'Pending refund status was not persisted.');
     runtime_assert(2 === count($GLOBALS['http_requests']), 'Expected one transaction lookup and one refund POST.');
     $settle_calls = CheckoutIntentService::$settle_calls;
