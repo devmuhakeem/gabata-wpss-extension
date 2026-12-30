@@ -148,9 +148,10 @@ namespace {
         }
     }
     if (strpos($admin_source, 'gabata_paystack_recovery_notice_') === false
-        || strpos($admin_source, 'Customer bank details are sent') === false
-        || strpos($admin_source, '\$_POST[\'account_number\']') === false) {
-        throw new \\RuntimeException('Recovery feedback must be user-scoped and must not expose submitted bank details.');
+        || strpos($admin_source, 'admin_notices') === false
+        || strpos($admin_source, 'set_transient') === false
+        || strpos($admin_source, 'delete_transient') === false) {
+        throw new \\RuntimeException('Recovery feedback must be user-scoped and rendered as a one-time global admin notice.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
