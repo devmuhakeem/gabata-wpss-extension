@@ -960,5 +960,17 @@ namespace {
     runtime_assert(empty($lookup_error_event['success']) && !empty($lookup_error_event['retryable']), 'A webhook attempt lookup database error must be retryable, not acknowledged as unmatched.');
     runtime_assert(0 === count($GLOBALS['actions']), 'A webhook lookup error must not emit the WPSS refund action.');
 
+    // Case 27: a failed deterministic-refund lookup must block settlement and refund creation.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->fail_refund_lookup_queries = true;
+    $GLOBALS['http_requests'] = array();
+    $before_settle_calls = CheckoutIntentService::$settle_calls;
+    $before_refund_callbacks = CheckoutIntentService::$refund_callback_calls;
+    $failed_existing_refund_lookup = $method->invoke($gateway, verified_payment());
+    runtime_assert(empty($failed_existing_refund_lookup['success']) && !empty($failed_existing_refund_lookup['retryable']), 'A failed existing-refund lookup during settlement must return a retryable failure.');
+    runtime_assert($before_settle_calls === CheckoutIntentService::$settle_calls, 'A failed existing-refund lookup must stop before WPSS settlement.');
+    runtime_assert($before_refund_callbacks === CheckoutIntentService::$refund_callback_calls, 'A failed existing-refund lookup must stop before WPSS automatic refund handling.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'A failed existing-refund lookup must not contact Paystack.');
+
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
