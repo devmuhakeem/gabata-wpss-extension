@@ -204,7 +204,8 @@ final class PaystackRefundStore {
         if ('needs-attention' === $status && !$allow_retrying_reset) {
             $sql .= " AND status <> 'retrying'";
         }
-        return false !== $wpdb->query($wpdb->prepare($sql, $args));
+        $result = $wpdb->query($wpdb->prepare($sql, $args));
+        return false !== $result && (int)$result > 0;
     }
 
     /**
@@ -253,22 +254,30 @@ final class PaystackRefundStore {
         }
 
         $reference = (string)$row['refund_reference'];
-        if (!self::update($reference, $environment, $status, $paystack_refund_id)) {
-            return null;
-        }
+        $updated = self::update($reference, $environment, $status, $paystack_refund_id);
 
-        // Return the persisted state. A late event may be blocked by the
-        // terminal-state guard, in which case the database remains authoritative.
-        $updated = $wpdb->get_row($wpdb->prepare(
+        // Always verify persisted state. A zero-row UPDATE is not success by
+        // itself: it may mean a terminal-state guard, an idempotent repeat, or
+        // a failed/no-op write. Accept only an already-persisted target or a
+        // terminal state that must not be downgraded by this older event.
+        $persisted = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
             $reference,
             $environment
         ), ARRAY_A);
-        if (!is_array($updated)
-            || (string)$updated['transaction_reference'] !== $transaction_reference
-            || (int)$updated['amount_minor'] !== $amount_minor) {
+        if (!is_array($persisted)
+            || (string)$persisted['transaction_reference'] !== $transaction_reference
+            || (int)$persisted['amount_minor'] !== $amount_minor) {
             return null;
         }
-        return $updated;
+
+        $persisted_status = (string)($persisted['status'] ?? '');
+        $safe_noop = $persisted_status === $status
+            || ('processed' === $persisted_status && 'processed' !== $status)
+            || ('failed' === $persisted_status && 'processed' !== $status);
+        if (!$updated && !$safe_noop) {
+            return null;
+        }
+        return $persisted;
     }
 }
