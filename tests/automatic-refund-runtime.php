@@ -57,6 +57,18 @@ namespace {
         public function get_var($query) {
             if (false !== strpos($query, 'GET_LOCK')) return '1';
             if (false !== strpos($query, 'RELEASE_LOCK')) return '1';
+            if (false !== strpos($query, 'SHOW TABLES LIKE')) return 'wp_wpss_orders';
+            if (false !== strpos($query, 'SUM(refunded_amount)')) return (string)($GLOBALS['wpss_recorded_refund_minor'] ?? 0) / 100;
+            if (false !== strpos($query, 'SUM(amount_minor)')) {
+                preg_match("/transaction_id = '([^']+)'/", $query, $tx);
+                preg_match("/environment = '([^']+)'/", $query, $env);
+                return array_sum(array_map(
+                    static fn($row) => ('processed' === $row['status']
+                        && ($row['transaction_id'] ?? '') === ($tx[1] ?? '')
+                        && ($row['environment'] ?? '') === ($env[1] ?? '')) ? (int)$row['amount_minor'] : 0,
+                    $this->rows
+                ));
+            }
             return null;
         }
         public function insert($table, $data, $formats = array()) {
@@ -453,5 +465,61 @@ namespace {
     $last_action = end($GLOBALS['actions']);
     runtime_assert(246 === (int)($last_action[1][3]['order_id'] ?? 0), 'Processed webhook did not pass the originating WPSS order ID to WPSS.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, and targeted WPSS order reconciliation.\n";
+    // Case 10: distinct partial refunds accumulate exactly; a repeated first event adds no rail total.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpss_recorded_refund_minor'] = 5000;
+    $GLOBALS['http_requests'] = array();
+    $multi_transaction = '70000008';
+    $multi_reference = 'gabata_88888888-8888-4888-8888-888888888888';
+    $first_partial_ref = 'gabata_refund_first_partial_000000000000000000000000000000';
+    $second_partial_ref = 'gabata_refund_second_partial_0000000000000000000000000000';
+    PaystackRefundStore::create(array(
+        'transaction_id' => $multi_transaction, 'transaction_reference' => $multi_reference,
+        'refund_reference' => $first_partial_ref, 'amount_minor' => 2000, 'environment' => 'test', 'wpss_order_id' => 247,
+    ));
+    PaystackRefundStore::update($first_partial_ref, 'test', 'processed', '90021');
+    PaystackRefundStore::create(array(
+        'transaction_id' => $multi_transaction, 'transaction_reference' => $multi_reference,
+        'refund_reference' => $second_partial_ref, 'amount_minor' => 3000, 'environment' => 'test', 'wpss_order_id' => 247,
+    ));
+    PaystackRefundStore::update($second_partial_ref, 'test', 'processed', '90022');
+    runtime_assert(5000 === PaystackRefundStore::processed_total_minor($multi_transaction, 'test'), 'Two distinct partial refunds must add to the exact processed total.');
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000008, 'reference' => $multi_reference, 'status' => 'reversed',
+            'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+    );
+    $duplicate_first = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90021, 'reference' => $first_partial_ref, 'transaction_reference' => $multi_reference,
+            'amount' => 2000, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed',
+        ),
+    ));
+    runtime_assert(!empty($duplicate_first['success']), 'Duplicate processed webhook should be acknowledged safely.');
+    runtime_assert(5000 === PaystackRefundStore::processed_total_minor($multi_transaction, 'test'), 'Duplicate delivery must not increase the processed refund total.');
+    $duplicate_action = end($GLOBALS['actions']);
+    runtime_assert($first_partial_ref === (string)($duplicate_action[1][3]['refund_id'] ?? ''), 'Duplicate delivery must retain the same WPSS idempotency refund ID.');
+
+    // A third partial refund is allowed only when the WPSS ledger and Paystack processed total agree.
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000008, 'reference' => $multi_reference, 'status' => 'reversed',
+            'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+        paystack_response(array(
+            'id' => 90023,
+            'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000008'), 0, 32),
+            'transaction_reference' => $multi_reference,
+            'transaction' => array('id' => 70000008, 'reference' => $multi_reference),
+            'amount' => 1000, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending',
+        )),
+    );
+    $third_partial = $gateway->process_refund($multi_transaction, 10.0, 'Third partial refund');
+    runtime_assert(empty($third_partial['success']) && 'pending' === $third_partial['status'], 'A further partial refund should be accepted when both ledgers agree.');
+    runtime_assert(2 === count($GLOBALS['http_requests']), 'Third partial refund should perform one verification and one create request.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, targeted WPSS order reconciliation, cumulative partial refunds, duplicate partial webhook delivery, and ledger parity guard.\n";
 }
