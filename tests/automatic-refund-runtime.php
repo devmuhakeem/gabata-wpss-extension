@@ -598,7 +598,7 @@ namespace {
         )),
     );
     $raced_refund = $gateway->process_refund('70000010', 40.0, 'Concurrent webhook race');
-    runtime_assert(!empty($raced_refund['success']) && 'processed' === $raced_refund['status'], 'A concurrently persisted processed webhook must override the stale pending API response.');
+    runtime_assert(!empty($raced_refund['success']) && 'processed' === $raced_refund['status'], 'A concurrently persisted processed webhook must override the stale pending API response. Result: ' . var_export($raced_refund, true) . ' Rows: ' . var_export($GLOBALS['wpdb']->rows, true) . ' HTTP: ' . count($GLOBALS['http_requests']));
     runtime_assert('processed' === $GLOBALS['wpdb']->rows[$raced_refund['refund_id']]['status'], 'Concurrent processed state must remain authoritative in the refund store.');
     runtime_assert(!$GLOBALS['simulate_processed_webhook_during_refund'], 'The race simulation must be consumed exactly once.');
 
