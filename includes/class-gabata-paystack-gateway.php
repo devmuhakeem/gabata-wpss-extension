@@ -793,22 +793,44 @@ final class PaystackGateway extends AbstractPaymentGateway {
      * The bank-list response is read-only; no customer account details are sent.
      */
     private function validate_paystack_bank_id(string $bank_id) {
-        $response = $this->api_request('bank?country=nigeria&use_cursor=false', array(), 'GET');
-        if (is_wp_error($response)) {
-            return new WP_Error('paystack_bank_lookup_failed', sprintf(
-                __('Could not verify the bank ID with Paystack: %s', 'gabata-wpss-extensions'),
-                $response->get_error_message()
-            ));
-        }
-        $banks = $response['data'] ?? array();
-        if (!is_array($banks)) {
-            return new WP_Error('paystack_bank_list_invalid', __('Paystack returned an invalid Nigerian bank list. No refund retry was sent.', 'gabata-wpss-extensions'));
-        }
-        foreach ($banks as $bank) {
-            if (is_array($bank) && (string)($bank['id'] ?? '') === $bank_id) {
-                return true;
+        // Paystack defaults to 50 records per page. Request 100 and inspect
+        // every reported page so valid banks are not rejected merely because
+        // they appear after the first page.
+        $page = 1;
+        $page_count = 1;
+        $max_pages = 20;
+
+        do {
+            $endpoint = 'bank?country=nigeria&use_cursor=false&perPage=100&page=' . $page;
+            $response = $this->api_request($endpoint, array(), 'GET');
+            if (is_wp_error($response)) {
+                return new WP_Error('paystack_bank_lookup_failed', sprintf(
+                    __('Could not verify the bank ID with Paystack: %s', 'gabata-wpss-extensions'),
+                    $response->get_error_message()
+                ));
             }
+
+            $banks = $response['data'] ?? null;
+            if (!is_array($banks)) {
+                return new WP_Error('paystack_bank_list_invalid', __('Paystack returned an invalid Nigerian bank list. No refund retry was sent.', 'gabata-wpss-extensions'));
+            }
+
+            foreach ($banks as $bank) {
+                if (is_array($bank) && (string)($bank['id'] ?? '') === $bank_id) {
+                    return true;
+                }
+            }
+
+            $meta = $response['meta'] ?? array();
+            $reported_pages = is_array($meta) ? (int)($meta['pageCount'] ?? 1) : 1;
+            $page_count = max(1, min($max_pages, $reported_pages));
+            $page++;
+        } while ($page <= $page_count);
+
+        if ($reported_pages > $max_pages) {
+            return new WP_Error('paystack_bank_list_incomplete', __('Paystack returned more bank-list pages than GABATA safely checks. No refund retry was sent; administrator review is required.', 'gabata-wpss-extensions'));
         }
-        return new WP_Error('paystack_bank_id_invalid', __('The supplied bank ID was not found in Paystack’s Nigerian bank list. No refund retry was sent.', 'gabata-wpss-extensions'));
+
+        return new WP_Error('paystack_bank_id_invalid', __('The supplied bank ID was not found in the complete Nigerian bank list returned by Paystack. No refund retry was sent.', 'gabata-wpss-extensions'));
     }
 }
