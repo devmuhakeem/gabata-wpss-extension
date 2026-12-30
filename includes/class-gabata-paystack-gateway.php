@@ -701,6 +701,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
         $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
         $existing_refund = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+        if (false === $existing_refund) {
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('GABATA could not reliably check for an existing automatic refund. No settlement or new Paystack refund was started; restore database access before retrying.', 'gabata-wpss-extensions'),
+            );
+        }
 
         // A previously initiated automatic refund takes precedence over settlement.
         // This persistent check survives transient expiry and protects replays.
