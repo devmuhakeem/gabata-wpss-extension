@@ -738,11 +738,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
             );
         }
 
-        if ($refund_attempt_created && is_array($refund_result) && !empty($refund_result['success'])) {
+        if ($refund_attempt_created && is_array($refund_result) && !empty($refund_result['success'])
+            && in_array((string)($refund_result['status'] ?? ''), array('pending', 'processing', 'needs-attention'), true)) {
             return array(
                 'success' => true,
                 'refunded' => true,
-                'refund_status' => (string)($refund_result['status'] ?? 'initiating'),
+                'refund_status' => (string)$refund_result['status'],
                 'message' => __('The automatic refund is tracked by GABATA but is not yet complete. WPSS settlement is blocked while the refund is unresolved.', 'gabata-wpss-extensions'),
                 'refund' => $refund_result,
             );
