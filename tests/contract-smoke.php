@@ -157,13 +157,13 @@ namespace {
         || strpos($admin_source, 'get_bank_options') === false
         || strpos($admin_source, 'Select the customer bank') === false
         || strpos($admin_source, 'Paystack bank ID') !== false) {
-        throw new \\RuntimeException('Refund recovery must offer Paystack bank names with mapped IDs, not a manually typed bank ID.');
+        throw new \RuntimeException('Refund recovery must offer Paystack bank names with mapped IDs, not a manually typed bank ID.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, 'gabata_paystack_ng_banks_') === false
         || strpos($gateway_source, '6 * HOUR_IN_SECONDS') === false
         || strpos($gateway_source, 'perPage=100&page=') === false) {
-        throw new \\RuntimeException('Paystack bank selector must use cached, paginated bank data.');
+        throw new \RuntimeException('Paystack bank selector must use cached, paginated bank data.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
