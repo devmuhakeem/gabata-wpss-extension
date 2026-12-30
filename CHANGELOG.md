@@ -1,3 +1,9 @@
+## 0.2.5
+- Move recovery outcomes to WordPress global admin notices so feedback is visible even when the dashboard widget is hidden or unavailable.
+- Store one-time, five-minute notices per administrator; show safe, sanitized retry errors and validation outcomes.
+- Never include submitted customer bank details in notices or persisted diagnostic data.
+- Extend contract smoke checks for global recovery feedback.
+
 ## 0.2.4
 - Fix Paystack refund webhook matching by accepting the merchant-supplied refund identifier from `data.reference` when `data.refund_reference` is null or absent. This allows processed refund events to reconcile against the exact stored refund attempt.
 - Add a regression smoke check for the Paystack webhook field mapping.
