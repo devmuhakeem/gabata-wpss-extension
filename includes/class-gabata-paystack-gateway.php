@@ -295,8 +295,21 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 return array('success' => false, 'error' => $verified->get_error_message());
             }
             $original = $verified['data'] ?? array();
-            if (!in_array(strtolower((string)($original['status'] ?? '')), array('success', 'reversed'), true) || 'NGN' !== strtoupper((string)($original['currency'] ?? '')) || empty($original['reference'])) {
-                return array('success' => false, 'error' => __('Only verified successful NGN transactions can be refunded.', 'gabata-wpss-extensions'));
+            $expected_domain = 'test' === $environment ? 'test' : 'live';
+            $original_id = (string)($original['id'] ?? '');
+            $original_reference = (string)($original['reference'] ?? '');
+            $original_domain = strtolower((string)($original['domain'] ?? ''));
+            $requested_identity_matches = ctype_digit($transaction_id)
+                ? ctype_digit($original_id) && hash_equals($transaction_id, $original_id)
+                : hash_equals($transaction_id, $original_reference);
+            if (!is_array($original)
+                || !in_array(strtolower((string)($original['status'] ?? '')), array('success', 'reversed'), true)
+                || 'NGN' !== strtoupper((string)($original['currency'] ?? ''))
+                || '' === $original_reference
+                || !ctype_digit($original_id)
+                || !$requested_identity_matches
+                || $expected_domain !== $original_domain) {
+                return array('success' => false, 'error' => __('The original Paystack transaction did not match its requested ID/reference, NGN currency, successful status, and configured environment. No refund was submitted.', 'gabata-wpss-extensions'));
             }
 
             $original_minor = (int)($original['amount'] ?? 0);
