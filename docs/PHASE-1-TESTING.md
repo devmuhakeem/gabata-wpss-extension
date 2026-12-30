@@ -1,4 +1,9 @@
-## v0.2.6 needs-attention recovery diagnostics
+## v0.2.7 paginated bank-list validation
+- Confirm the validator requests `perPage=100` and follows Paystack's reported `meta.pageCount` pages.
+- Confirm a bank on a later page is accepted, while an unknown ID is rejected without sending a refund retry.
+- Confirm bank-list API errors and incomplete pagination fail closed; no customer account details are sent.
+
+## v0.2.7 needs-attention recovery diagnostics
 - Confirm the bank ID is checked against Paystack's Nigerian bank list before a retry request is sent.
 - Submit a deliberately unknown numeric bank ID in a controlled test and confirm the form reports that the ID was not found; confirm no retry request was sent and the refund remains needs-attention.
 - With a valid bank ID, verify that the retry result reports Paystack's actual safe API rejection message and HTTP status when the request is rejected.
@@ -16,7 +21,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.6 (recovery diagnostics; staging verification required)
+**Release:** 0.2.7 (recovery diagnostics; staging verification required)
 
 ## Before testing
 
