@@ -154,20 +154,20 @@ namespace {
 
     // Simulate persisted state transitions, not merely SQL-string construction.
     $wpdb->rows['attempt_a'] = array('status' => 'processed');
-    \GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'failed');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'failed');
     if ('processed' !== $wpdb->rows['attempt_a']['status']) {
         throw new \RuntimeException('A delayed failed event must not downgrade a processed refund.');
     }
-    \GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'pending');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'pending');
     if ('processed' !== $wpdb->rows['attempt_a']['status']) {
         throw new \RuntimeException('A delayed pending event must not downgrade a processed refund.');
     }
     $wpdb->rows['attempt_a']['status'] = 'failed';
-    \GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'pending');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'pending');
     if ('failed' !== $wpdb->rows['attempt_a']['status']) {
         throw new \RuntimeException('A pending event must not overwrite a failed refund.');
     }
-    \GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'processed');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'processed');
     if ('processed' !== $wpdb->rows['attempt_a']['status']) {
         throw new \RuntimeException('A later authoritative processed event must resolve an earlier failed state.');
     }
