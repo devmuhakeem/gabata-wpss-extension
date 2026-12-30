@@ -644,7 +644,30 @@ final class PaystackGateway extends AbstractPaymentGateway {
      * WPSS's refund_unsettled lock prevents refunding a charge that already paid
      * an order and prevents a late webhook from settling a refunded charge.
      */
+    /** Serialize every settlement decision with refund creation and webhook reconciliation. */
     private function settle_or_refund(array $verified): array {
+        $transaction_id = (string)($verified['transaction_id'] ?? '');
+        $environment = (string)($verified['environment'] ?? '');
+        if ('' === $transaction_id || !ctype_digit($transaction_id)
+            || !in_array($environment, array('test', 'live'), true)) {
+            return $this->settle_or_refund_under_lock($verified);
+        }
+        if (!PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
+            wpss_log(sprintf('Paystack transaction %s settlement deferred because its GABATA transaction lock is busy.', $transaction_id), 'warning');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Another payment or refund operation is reconciling this transaction. Paystack may retry the notification; no settlement or refund action was started.', 'gabata-wpss-extensions'),
+            );
+        }
+        try {
+            return $this->settle_or_refund_under_lock($verified);
+        } finally {
+            PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
+        }
+    }
+
+    private function settle_or_refund_under_lock(array $verified): array {
         $transaction_id = (string)($verified['transaction_id'] ?? '');
         $transaction_reference = (string)($verified['transaction_reference'] ?? '');
         $metadata = (array)($verified['metadata'] ?? array());
@@ -861,7 +884,62 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /** Reconcile Paystack's asynchronous refund lifecycle with WPSS. */
+    /**
+     * Resolve the stored attempt first, then serialize every lifecycle update
+     * with settlement, refund creation, and administrator retry operations.
+     */
     private function handle_refund_webhook(string $event, array $data): array {
+        $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
+        $status = 0 === strpos($event, 'refund.') ? strtolower(substr($event, 7)) : strtolower((string)($data['status'] ?? ''));
+        $amount_minor = (int)($data['amount'] ?? 0);
+        $environment = $this->is_test_mode() ? 'test' : 'live';
+        $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? $data['reference'] ?? ''));
+        $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
+
+        if ('' === $transaction_reference || $amount_minor <= 0
+            || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))) {
+            return $this->handle_refund_webhook_under_lock($event, $data);
+        }
+
+        $attempt = PaystackRefundStore::find_for_event_identifiers(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $event_reference,
+            $paystack_refund_id
+        );
+        if (!is_array($attempt)) {
+            // Do not let an event arriving before its local attempt is visible
+            // mutate a record that may be created concurrently after this lookup.
+            wpss_log(sprintf('Paystack refund webhook for transaction %s did not match a stored attempt; no local state was changed.', $transaction_reference), 'warning');
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund event did not match a stored refund attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
+            );
+        }
+
+        $transaction_id = (string)($attempt['transaction_id'] ?? '');
+        if ('' === $transaction_id || !ctype_digit($transaction_id)
+            || !PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
+            wpss_log(sprintf('Paystack refund webhook for transaction %s was deferred because its GABATA transaction lock is busy.', $transaction_reference), 'warning');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Another payment or refund operation is reconciling this transaction. Retry this webhook; no refund state or WPSS order was changed.', 'gabata-wpss-extensions'),
+            );
+        }
+
+        try {
+            // The handler repeats the strict identifier match while the lock is
+            // held, so stale pre-lock lookup data is never trusted for a write.
+            return $this->handle_refund_webhook_under_lock($event, $data);
+        } finally {
+            PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
+        }
+    }
+
+    private function handle_refund_webhook_under_lock(string $event, array $data): array {
         $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
         if ('' === $transaction_reference) {
             wpss_log('Paystack refund webhook did not include transaction_reference.', 'warning');
