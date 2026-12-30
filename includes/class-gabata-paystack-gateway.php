@@ -270,11 +270,11 @@ final class PaystackGateway extends AbstractPaymentGateway {
         try {
             $processed_minor = PaystackRefundStore::processed_total_minor($transaction_id, $environment);
             $wp_recorded_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
-            if ($processed_minor > $wp_recorded_minor) {
+            if ($processed_minor !== $wp_recorded_minor) {
                 return array(
                     'success' => false,
                     'status' => 'reconciliation-pending',
-                    'error' => __('Paystack has confirmed an earlier refund, but WP Sell Services has not yet reconciled it. Do not submit another refund until the order record is corrected.', 'gabata-wpss-extensions'),
+                    'error' => __('Paystack's processed-refund total and WP Sell Services' recorded-refund total do not match. No new refund will be submitted until the records are reconciled.', 'gabata-wpss-extensions'),
                 );
             }
 
@@ -341,13 +341,42 @@ final class PaystackGateway extends AbstractPaymentGateway {
                     'status' => strtolower((string)($found['status'] ?? 'pending')),
                     'refund_id' => (string)($found['reference'] ?? $refund_reference),
                     'paystack_refund_id' => (string)($found['id'] ?? ''),
-                    'amount' => (float)((int)($found['amount'] ?? $refund_minor)) / 100,
-                    'currency' => 'NGN',
+                    'amount' => (float)((int)($found['amount'] ?? 0)) / 100,
+                    'amount_minor' => (int)($found['amount'] ?? 0),
+                    'currency' => strtoupper((string)($found['currency'] ?? '')),
+                    'refund_reference' => (string)($found['reference'] ?? ''),
+                    'transaction_reference' => (string)($found['transaction_reference'] ?? ''),
+                    'domain' => strtolower((string)($found['domain'] ?? '')),
                     'message' => __('Existing Paystack refund recovered by its unique reference.', 'gabata-wpss-extensions'),
                 );
             }
 
+            // Never let an API response or reference lookup settle WPSS unless
+            // every monetary and transaction identifier matches the stored attempt.
+            $returned_amount_minor = isset($refund_result['amount_minor'])
+                ? (int)$refund_result['amount_minor']
+                : (int)round((float)($refund_result['amount'] ?? 0) * 100);
+            $expected_domain = 'test' === $environment ? 'test' : 'live';
+            if ((string)($refund_result['refund_reference'] ?? '') !== $refund_reference
+                || (string)($refund_result['transaction_reference'] ?? '') !== (string)$original['reference']
+                || $returned_amount_minor !== $refund_minor
+                || 'NGN' !== strtoupper((string)($refund_result['currency'] ?? ''))
+                || empty($refund_result['paystack_refund_id'])
+                || !ctype_digit((string)$refund_result['paystack_refund_id'])
+                || (int)$refund_result['paystack_refund_id'] <= 0
+                || ('' !== (string)($refund_result['domain'] ?? '') && strtolower((string)$refund_result['domain']) !== $expected_domain)) {
+                return array(
+                    'success' => false,
+                    'status' => 'initiating',
+                    'refund_id' => $refund_reference,
+                    'error' => __('Paystack returned a refund that did not match the stored reference, transaction, amount, currency, refund ID, or environment. The attempt remains locked for administrator review.', 'gabata-wpss-extensions'),
+                );
+            }
+
             $status = strtolower((string)($refund_result['status'] ?? 'pending'));
+            if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
+                return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => __('Paystack returned an unrecognized refund status. The attempt remains locked for administrator review.', 'gabata-wpss-extensions'));
+            }
             PaystackRefundStore::update(
                 $refund_reference,
                 $environment,
@@ -470,25 +499,27 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
         $refund = $response['data'] ?? array();
         $status = strtolower((string)($refund['status'] ?? 'pending'));
-        if (!in_array($status, array('pending', 'processing', 'processed'), true)) {
+        if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
             return array(
                 'success' => false,
-                'error' => sprintf(__('Paystack did not accept the refund request (status: %s).', 'gabata-wpss-extensions'), $status),
-                'status' => $status,
+                'error' => sprintf(__('Paystack returned an unrecognized refund status: %s.', 'gabata-wpss-extensions'), $status),
             );
         }
 
         return array(
             'success' => true,
             'manual' => false,
-            'refund_id' => (string)($refund['reference'] ?? $refund['id'] ?? ''),
-            'transaction_id' => (string)($refund['reference'] ?? $refund['id'] ?? ''),
+            'refund_id' => (string)($refund['reference'] ?? ''),
+            'transaction_id' => (string)($refund['reference'] ?? ''),
+            'refund_reference' => (string)($refund['reference'] ?? ''),
             'status' => $status,
             'message' => (string)($response['message'] ?? __('Refund request accepted by Paystack.', 'gabata-wpss-extensions')),
-            'amount' => (float)((int)($refund['amount'] ?? ($payload['amount'] ?? $original_minor))) / 100,
-            'currency' => 'NGN',
+            'amount' => (float)((int)($refund['amount'] ?? 0)) / 100,
+            'amount_minor' => (int)($refund['amount'] ?? 0),
+            'currency' => strtoupper((string)($refund['currency'] ?? '')),
             'paystack_refund_id' => (string)($refund['id'] ?? ''),
-            'transaction_reference' => (string)($original['reference'] ?? ''),
+            'transaction_reference' => (string)($refund['transaction_reference'] ?? ''),
+            'domain' => strtolower((string)($refund['domain'] ?? '')),
         );
     }
 
