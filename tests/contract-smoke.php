@@ -221,6 +221,28 @@ namespace {
         || strpos($admin_source, 'Paystack bank ID') !== false) {
         throw new \RuntimeException('Refund recovery must offer Paystack bank names with mapped IDs, not a manually typed bank ID.');
     }
+    // Automatic unsettled refunds must be persisted before the Paystack request,
+    // checked before replay settlement, and only count as complete when processed.
+    foreach (array(
+        "'transaction_reference' => \$returned_reference",
+        "'amount_minor' => \$amount_minor",
+        "'environment' => \$expected_domain",
+        "PaystackRefundStore::find_by_reference(\$refund_reference, \$environment)",
+        "PaystackRefundStore::create(array(",
+        "An automatic refund attempt already exists",
+        "return \$refund_completed;",
+        "\$refund_completed = 'processed' === \$status",
+        "wpss_unsettled_' . md5(self::ID . '|' . (string)\$transaction['id'])",
+        "GABATA settlement is blocked"
+    ) as $required) {
+        if (strpos($gateway_source, $required) === false) {
+            throw new \\RuntimeException('Automatic unsettled-refund persistence or completion guard is missing: ' . $required);
+        }
+    }
+    if (strpos($gateway_source, "gabata_paystack_unsettled_' . md5(\$transaction_id)") !== false) {
+        throw new \\RuntimeException('Automatic unsettled refunds must not rely on the old seven-day GABATA transient.');
+    }
+
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, 'gabata_paystack_ng_banks_') === false
         || strpos($gateway_source, '6 * HOUR_IN_SECONDS') === false
