@@ -1,3 +1,11 @@
+## v0.2.6 needs-attention recovery diagnostics
+- Confirm the bank ID is checked against Paystack's Nigerian bank list before a retry request is sent.
+- Submit a deliberately unknown numeric bank ID in a controlled test and confirm the form reports that the ID was not found; confirm no retry request was sent and the refund remains needs-attention.
+- With a valid bank ID, verify that the retry result reports Paystack's actual safe API rejection message and HTTP status when the request is rejected.
+- If Paystack accepts the retry, confirm the local status is updated to pending or processing and re-read from the database before success is reported.
+- If the POST outcome is uncertain, confirm the extension checks the same Paystack refund ID and does not send a second retry.
+- Confirm no customer account number or bank details appear in logs, notices, or the extension database.
+
 ## v0.2.4 regression test: Paystack refund reference field
 - Confirm the Paystack `refund.processed` payload includes `data.reference` and may set `data.refund_reference` to `null`.
 - Confirm the webhook handler uses `data.reference` as the exact local refund reference when `refund_reference` is empty.
@@ -8,7 +16,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.3 (needs-attention recovery; staging verification required)
+**Release:** 0.2.6 (recovery diagnostics; staging verification required)
 
 ## Before testing
 
