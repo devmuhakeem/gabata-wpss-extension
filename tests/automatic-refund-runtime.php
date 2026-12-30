@@ -177,7 +177,7 @@ namespace {
     $request_count = count($GLOBALS['http_requests']);
     $settle_calls = CheckoutIntentService::$settle_calls;
     $replay = $method->invoke($gateway, verified_payment());
-    runtime_assert(empty($replay['success']), 'Replay with unresolved initiating attempt must remain unresolved.');
+    runtime_assert(!empty($replay['success']) && 'initiating' === $replay['refund_status'], 'Replay must report the existing initiating attempt without treating it as completed.');
     runtime_assert($request_count === count($GLOBALS['http_requests']), 'Replay must not send another Paystack request.');
     runtime_assert($settle_calls === CheckoutIntentService::$settle_calls, 'Replay must not retry settlement while initiating attempt exists.');
 
