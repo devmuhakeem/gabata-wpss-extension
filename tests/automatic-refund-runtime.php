@@ -80,6 +80,8 @@ namespace {
         public bool $wpss_table_missing = false;
         public bool $wpss_lookup_error = false;
         public bool $fail_status_update = false;
+        public bool $fail_processed_total_query = false;
+        public bool $fail_wpss_refund_sum_query = false;
         public function prepare($query, ...$args) {
             if (1 === count($args) && is_array($args[0])) $args = $args[0];
             $i = 0;
@@ -92,8 +94,18 @@ namespace {
             if (false !== strpos($query, 'GET_LOCK')) return !empty($GLOBALS['simulate_lock_unavailable']) ? '0' : '1';
             if (false !== strpos($query, 'RELEASE_LOCK')) return '1';
             if (false !== strpos($query, 'SHOW TABLES LIKE')) return $this->wpss_table_missing ? null : 'wp_wpss_orders';
-            if (false !== strpos($query, 'SUM(refunded_amount)')) return (string)($GLOBALS['wpss_recorded_refund_minor'] ?? 0) / 100;
+            if (false !== strpos($query, 'SUM(refunded_amount)')) {
+                if ($this->fail_wpss_refund_sum_query) {
+                    $this->last_error = 'Simulated WPSS refund ledger query failure';
+                    return null;
+                }
+                return (string)($GLOBALS['wpss_recorded_refund_minor'] ?? 0) / 100;
+            }
             if (false !== strpos($query, 'SUM(amount_minor)')) {
+                if ($this->fail_processed_total_query) {
+                    $this->last_error = 'Simulated GABATA refund ledger query failure';
+                    return null;
+                }
                 preg_match("/transaction_id = '([^']+)'/", $query, $tx);
                 preg_match("/environment = '([^']+)'/", $query, $env);
                 return array_sum(array_map(
@@ -890,6 +902,31 @@ namespace {
     runtime_assert(empty($persistence_event['success']) && !empty($persistence_event['retryable']), 'Failed local persistence of pending refund status must return a retryable failure.');
     runtime_assert('initiating' === $GLOBALS['wpdb']->rows[$persistence_ref]['status'], 'Failed status persistence must not mutate the stored refund row.');
     runtime_assert(0 === count($GLOBALS['actions']), 'A pending refund status must never trigger WPSS order reconciliation.');
+
+    // Case 22: a failed GABATA refund-ledger query must block new refunds.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->fail_processed_total_query = true;
+    $GLOBALS['wpss_recorded_refund_minor'] = 0;
+    $GLOBALS['http_requests'] = array();
+    $failed_gabata_ledger = $gateway->process_refund('70000018', 25.00, 'Test ledger failure');
+    runtime_assert(empty($failed_gabata_ledger['success']), 'A GABATA refund-ledger database error must block a new refund.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'A GABATA refund-ledger error must not contact Paystack.');
+
+    // Case 23: a failed WPSS refund-ledger query must block new refunds.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->fail_wpss_refund_sum_query = true;
+    $GLOBALS['http_requests'] = array();
+    $failed_wpss_ledger = $gateway->process_refund('70000019', 25.00, 'Test ledger failure');
+    runtime_assert(empty($failed_wpss_ledger['success']), 'A WPSS refund-ledger database error must block a new refund.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'A WPSS refund-ledger error must not contact Paystack.');
+
+    // Case 24: a missing WPSS orders table must not be interpreted as zero refunds.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->wpss_table_missing = true;
+    $GLOBALS['http_requests'] = array();
+    $missing_wpss_ledger = $gateway->process_refund('70000020', 25.00, 'Test missing ledger');
+    runtime_assert(empty($missing_wpss_ledger['success']), 'A missing WPSS orders table must block a new refund.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'A missing WPSS orders table must not contact Paystack.');
 
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
