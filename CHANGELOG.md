@@ -1,3 +1,9 @@
+## 0.2.9
+- Align plugin header, stable tag, project documentation, and CI installable-package naming.
+- Derive the ZIP filename and uploaded artifact name from the plugin header version instead of a stale hard-coded version.
+- Add a smoke check that verifies plugin/readme version consistency and the version-driven package workflow.
+- Update staging verification notes to reflect the completed v0.2.8 refund recovery and reconciliation tests.
+
 ## 0.2.8
 - Replace manual bank-ID entry with a bank-name dropdown populated from the active Paystack Test/Live Nigerian bank list; the selected option submits its matching numeric ID.
 - Fetch all reported pages (up to 100 records per page), cache the list for six hours per environment, and fail closed if the list is unavailable, invalid, empty, or exceeds the safe page cap.
@@ -9,7 +15,7 @@
 - Fail closed with a distinct notice if the bank list is incomplete or cannot be retrieved; no refund retry is sent in those cases.
 - Extend smoke checks for paginated bank-list validation.
 
-## 0.2.7
+## 0.2.6
 - Validate the submitted bank ID against Paystack's Nigerian bank list before sending customer details to the retry endpoint.
 - Preserve Paystack's safe API rejection message and HTTP status when a retry is rejected and the existing refund remains in needs-attention.
 - Verify the locally persisted refund status after the retry response; report uncertain persistence instead of implying success.
