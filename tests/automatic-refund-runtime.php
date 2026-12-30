@@ -401,6 +401,14 @@ namespace {
             'amount' => 10000,
         )),
         paystack_response(array(
+            'id' => 70000007,
+            'reference' => 'gabata_77777777-7777-4777-8777-777777777777',
+            'status' => 'success',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 10000,
+        )),
+        paystack_response(array(
             'id' => 90015,
             'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000007'), 0, 32),
             'transaction_reference' => 'gabata_77777777-7777-4777-8777-777777777777',
