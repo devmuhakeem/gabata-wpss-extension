@@ -72,7 +72,7 @@ namespace {
     }
 
     $admin = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundAdmin::class);
-    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'format_order_ids') as $method) {
+    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'render_recovery_notice', 'redirect_with_notice', 'format_order_ids') as $method) {
         if (!$admin->hasMethod($method)) throw new \RuntimeException('Missing refund-admin method: ' . $method);
     }
     $format_orders = $admin->getMethod('format_order_ids');
@@ -142,6 +142,12 @@ namespace {
         throw new \RuntimeException('Missing needs-attention recovery method.');
     }
     $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
+    foreach (array("add_action('admin_notices'", 'render_recovery_notice', 'set_transient', 'get_transient', 'delete_transient', 'redirect_with_notice', '5 * MINUTE_IN_SECONDS') as $required) {
+        if (strpos($admin_source, $required) === false) throw new \\RuntimeException('Recovery results must use one-time global admin notices.');
+    }
+    if (strpos($admin_source, 'account_number') === false || strpos($admin_source, 'preg_replace') === false) {
+        throw new \\RuntimeException('Recovery notice handling must redact potential account details.');
+    }
     foreach (array('admin_post_gabata_retry_paystack_refund', 'current_user_can', 'check_admin_referer', 'Retry Existing Refund') as $required) {
         if (strpos($admin_source, $required) === false) {
             throw new \RuntimeException('Missing secure refund recovery control: ' . $required);
