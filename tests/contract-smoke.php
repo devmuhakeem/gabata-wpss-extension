@@ -236,11 +236,11 @@ namespace {
         "WPSS settlement is blocked"
     ) as $required) {
         if (strpos($gateway_source, $required) === false) {
-            throw new \\RuntimeException('Automatic unsettled-refund persistence or completion guard is missing: ' . $required);
+            throw new \RuntimeException('Automatic unsettled-refund persistence or completion guard is missing: ' . $required);
         }
     }
     if (strpos($gateway_source, "gabata_paystack_unsettled_' . md5(\$transaction_id)") !== false) {
-        throw new \\RuntimeException('Automatic unsettled refunds must not rely on the old seven-day GABATA transient.');
+        throw new \RuntimeException('Automatic unsettled refunds must not rely on the old seven-day GABATA transient.');
     }
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
