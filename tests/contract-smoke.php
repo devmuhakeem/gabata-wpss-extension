@@ -187,20 +187,20 @@ namespace {
     $readme = file_get_contents(__DIR__ . '/../readme.txt');
     $workflow = file_get_contents(__DIR__ . '/../.github/workflows/php-checks.yml');
     if (!preg_match('/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m', $plugin_header, $version_match)) {
-        throw new \\RuntimeException('Plugin header version is missing or invalid.');
+        throw new \RuntimeException('Plugin header version is missing or invalid.');
     }
     $plugin_version = $version_match[1];
     if (strpos($plugin_header, "GABATA_WPSS_EXT_VERSION', '{$plugin_version}'") === false
         || strpos($readme, 'Stable tag: ' . $plugin_version) === false) {
-        throw new \\RuntimeException('Plugin header, runtime constant, and readme stable tag versions must match.');
+        throw new \RuntimeException('Plugin header, runtime constant, and readme stable tag versions must match.');
     }
     foreach (array('PLUGIN_VERSION=$VERSION', 'gabata-wpss-extension-v${PLUGIN_VERSION}.zip', 'gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}.zip') as $required) {
         if (strpos($workflow, $required) === false) {
-            throw new \\RuntimeException('CI package naming must be derived from the plugin version: ' . $required);
+            throw new \RuntimeException('CI package naming must be derived from the plugin version: ' . $required);
         }
     }
     if (strpos($workflow, 'gabata-wpss-extension-v0.2.7.zip') !== false) {
-        throw new \\RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
+        throw new \RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
     }
     echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }
