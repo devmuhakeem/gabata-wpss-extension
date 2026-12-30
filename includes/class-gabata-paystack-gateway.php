@@ -321,6 +321,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
         try {
             $processed_minor = PaystackRefundStore::processed_total_minor($transaction_id, $environment);
             $wp_recorded_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
+            if (null === $processed_minor || null === $wp_recorded_minor) {
+                return array(
+                    'success' => false,
+                    'status' => 'reconciliation-pending',
+                    'error' => __('GABATA could not read both refund ledgers reliably. No new refund was submitted; restore database access and reconcile the records before retrying.', 'gabata-wpss-extensions'),
+                );
+            }
             if ($processed_minor !== $wp_recorded_minor) {
                 return array(
                     'success' => false,
@@ -519,12 +526,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /** Sum the WPSS refund ledger for every order attached to this charge. */
-    private function get_wpss_recorded_refund_minor(string $transaction_id): int {
+    private function get_wpss_recorded_refund_minor(string $transaction_id): ?int {
         global $wpdb;
         $table = $wpdb->prefix . 'wpss_orders';
         $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
-        if ($exists !== $table) {
-            return 0;
+        if ($exists !== $table || !empty($wpdb->last_error)) {
+            return null;
         }
         $amount = $wpdb->get_var($wpdb->prepare(
             "SELECT COALESCE(SUM(refunded_amount), 0) FROM {$table}
@@ -532,6 +539,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
             $transaction_id,
             self::ID
         ));
+        if (null === $amount || !empty($wpdb->last_error)) {
+            return null;
+        }
         return (int)round((float)$amount * 100);
     }
 
