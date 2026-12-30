@@ -181,17 +181,21 @@ final class PaystackRefundStore {
         // Prefer exact identifiers, while also constraining the match to the
         // transaction and amount represented by this webhook.
         if ('' !== $event_reference) {
-            $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT * FROM {$table}
-                 WHERE refund_reference = %s AND transaction_reference = %s
-                 AND amount_minor = %d AND environment = %s LIMIT 1",
-                $event_reference,
-                $transaction_reference,
-                $amount_minor,
-                $environment
-            ), ARRAY_A);
-        }
-        if (!is_array($row) && '' !== $paystack_refund_id) {
+            // The merchant reference is authoritative when supplied. If a
+            // Paystack refund ID is also present, it must match the stored ID,
+            // or the record must not have an ID yet. Never fall back to an ID
+            // lookup when an explicit merchant reference failed to match.
+            $query = "SELECT * FROM {$table}
+                      WHERE refund_reference = %s AND transaction_reference = %s
+                      AND amount_minor = %d AND environment = %s";
+            $args = array($event_reference, $transaction_reference, $amount_minor, $environment);
+            if ('' !== $paystack_refund_id) {
+                $query .= " AND (paystack_refund_id = %s OR paystack_refund_id = '')";
+                $args[] = $paystack_refund_id;
+            }
+            $query .= " LIMIT 1";
+            $row = $wpdb->get_row($wpdb->prepare($query, $args), ARRAY_A);
+        } elseif ('' !== $paystack_refund_id) {
             $row = $wpdb->get_row($wpdb->prepare(
                 "SELECT * FROM {$table}
                  WHERE paystack_refund_id = %s AND transaction_reference = %s
