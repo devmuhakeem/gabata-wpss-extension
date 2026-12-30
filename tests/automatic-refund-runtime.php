@@ -21,6 +21,7 @@ namespace {
     function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\-]/', '', (string)$value)); }
     function sanitize_text_field($value) { return trim(strip_tags((string)$value)); }
     function wp_json_encode($value) { return json_encode($value); }
+    function wp_generate_uuid4() { return '11111111-1111-4111-8111-111111111111'; }
     function is_wp_error($value) { return $value instanceof \WP_Error; }
     function wpss_log($message, $level = 'info') {}
     function set_transient($key, $value, $expiration) { $GLOBALS['transients'][$key] = $value; }
@@ -77,6 +78,17 @@ namespace {
             return $this->rows[$ref];
         }
         public function query($query) {
+            if (preg_match('/SET wpss_order_id = ([0-9]+)/', $query, $order)
+                && preg_match("/WHERE refund_reference = '([^']+)' AND environment = '([^']+)'/", $query, $bind)) {
+                $ref = $bind[1];
+                if (!isset($this->rows[$ref]) || $this->rows[$ref]['environment'] !== $bind[2]) return 0;
+                if (preg_match("/transaction_id = '([^']+)'/", $query, $tx) && $this->rows[$ref]['transaction_id'] !== $tx[1]) return 0;
+                $existing = (int)($this->rows[$ref]['wpss_order_id'] ?? 0);
+                $requested = (int)$order[1];
+                if (0 !== $existing && $existing !== $requested) return 0;
+                $this->rows[$ref]['wpss_order_id'] = $requested;
+                return 1;
+            }
             if (!preg_match("/SET status = '([^']+)'/", $query, $s)
                 || !preg_match("/WHERE refund_reference = '([^']+)' AND environment = '([^']+)'/", $query, $w)) return 0;
             $ref = $w[1];
@@ -376,5 +388,62 @@ namespace {
     runtime_assert('90013' === $GLOBALS['wpdb']->rows[$handler_reference]['paystack_refund_id'], 'Conflicting refund webhook must not overwrite the stored Paystack refund ID.');
     runtime_assert(1 === count($GLOBALS['http_requests']), 'Handler must verify the original transaction before rejecting the conflicting refund identifiers.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, and strict refund webhook identifier matching.\n";
+    // Case 9: a refund initiated from one WPSS order keeps that order identity through the processed webhook.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000007,
+            'reference' => 'gabata_77777777-7777-4777-8777-777777777777',
+            'status' => 'success',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 10000,
+        )),
+        paystack_response(array(
+            'id' => 90015,
+            'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000007'), 0, 32),
+            'transaction_reference' => 'gabata_77777777-7777-4777-8777-777777777777',
+            'transaction' => array('id' => 70000007, 'reference' => 'gabata_77777777-7777-4777-8777-777777777777'),
+            'amount' => 5000,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'pending',
+        )),
+    );
+    $target_order = (object)array('id' => 246, 'payment_method' => 'paystack', 'transaction_id' => '70000007');
+    $gateway->capture_refund_order_context(null, $target_order, 50.0, true);
+    $target_result = $gateway->process_refund('70000007', 50.0, 'Targeted partial refund');
+    runtime_assert(empty($target_result['success']) && 'pending' === $target_result['status'], 'Pending Paystack refund should remain uncompleted in WPSS.');
+    $target_reference = (string)$target_result['refund_id'];
+    runtime_assert(246 === (int)$GLOBALS['wpdb']->rows[$target_reference]['wpss_order_id'], 'Refund attempt did not retain the originating WPSS order ID.');
+
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000007,
+            'reference' => 'gabata_77777777-7777-4777-8777-777777777777',
+            'status' => 'reversed',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 10000,
+        )),
+    );
+    $target_event = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90015,
+            'reference' => $target_reference,
+            'transaction_reference' => 'gabata_77777777-7777-4777-8777-777777777777',
+            'amount' => 5000,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(!empty($target_event['success']), 'Processed targeted refund webhook should reconcile.');
+    $last_action = end($GLOBALS['actions']);
+    runtime_assert(246 === (int)($last_action[1][3]['order_id'] ?? 0), 'Processed webhook did not pass the originating WPSS order ID to WPSS.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, and targeted WPSS order reconciliation.\n";
 }
