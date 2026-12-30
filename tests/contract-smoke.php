@@ -92,7 +92,7 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
-    foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor', 'hash_equals', 'strtoupper', 'currency', 'ctype_digit', 'returned_amount_minor', 'refund_reference', 'transaction_reference', 'processed_minor !== $wp_recorded_minor', 'Paystack returned a refund that did not match the stored reference') as $required) {
+    foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor', 'hash_equals', 'strtoupper', 'currency', 'ctype_digit', 'returned_amount_minor', 'refund_reference', 'transaction_reference', 'transaction_matches', 'transaction_id', 'processed_minor !== $wp_recorded_minor', 'Paystack returned a refund that did not match the stored reference') as $required) {
         if (strpos($gateway_source, $required) === false) {
             throw new \RuntimeException('Payment verification must bind the returned reference, currency, environment, positive amount, and numeric Paystack transaction ID.');
         }
