@@ -1,3 +1,10 @@
+## 0.2.6
+- Validate the submitted bank ID against Paystack's Nigerian bank list before sending customer details to the retry endpoint.
+- Preserve Paystack's safe API rejection message and HTTP status when a retry is rejected and the existing refund remains in needs-attention.
+- Verify the locally persisted refund status after the retry response; report uncertain persistence instead of implying success.
+- Keep uncertain network outcomes locked against duplicate retry submissions; customer account details are not stored or logged.
+- Extend contract smoke checks for bank validation and retry diagnostics.
+
 ## 0.2.5
 - Correct PHP namespace escaping in the recovery-notice smoke test.
 - Display needs-attention recovery outcomes using a one-time, user-specific WordPress admin notice instead of relying on the dashboard widget being rendered.
