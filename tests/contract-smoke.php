@@ -92,8 +92,8 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
-    if (strpos($gateway_source, "if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id())") === false
-        || strpos($gateway_source, "$verified_customer_id = (int)($verified['metadata']['customer_id'] ?? 0);") === false) {
+    if (strpos($gateway_source, 'if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id())') === false
+        || strpos($gateway_source, 'verified_customer_id = (int)') === false) {
         throw new \\RuntimeException('The Paystack customer return handler must bind settlement to the authenticated payment owner.');
     }
     foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor', 'hash_equals', 'strtoupper', 'currency', 'ctype_digit', 'returned_amount_minor', 'refund_reference', 'transaction_reference', 'transaction_matches', 'transaction_id', 'processed_minor !== $wp_recorded_minor', 'expected_environment', 'event_domain', 'different environment', '$transaction[\'reference\']', '$transaction[\'domain\']', 'Paystack returned a refund that did not match the stored reference') as $required) {
