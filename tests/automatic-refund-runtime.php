@@ -69,7 +69,7 @@ namespace {
             }, $query);
         }
         public function get_var($query) {
-            if (false !== strpos($query, 'GET_LOCK')) return '1';
+            if (false !== strpos($query, 'GET_LOCK')) return !empty($GLOBALS['simulate_lock_unavailable']) ? '0' : '1';
             if (false !== strpos($query, 'RELEASE_LOCK')) return '1';
             if (false !== strpos($query, 'SHOW TABLES LIKE')) return 'wp_wpss_orders';
             if (false !== strpos($query, 'SUM(refunded_amount)')) return (string)($GLOBALS['wpss_recorded_refund_minor'] ?? 0) / 100;
@@ -602,5 +602,16 @@ namespace {
     runtime_assert('processed' === $GLOBALS['wpdb']->rows[$raced_refund['refund_id']]['status'], 'Concurrent processed state must remain authoritative in the refund store.');
     runtime_assert(!$GLOBALS['simulate_processed_webhook_during_refund'], 'The race simulation must be consumed exactly once.');
 
-    echo "PASS: concurrency test for processed webhook precedence passed with existing refund runtime suite.\n";
+    // Case 13: a competing refund request that cannot acquire the transaction lock sends no Paystack request.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array();
+    $GLOBALS['simulate_lock_unavailable'] = true;
+    $blocked_refund = $gateway->process_refund('70000011', 10.0, 'Concurrent lock contention');
+    runtime_assert(empty($blocked_refund['success']), 'A request without the transaction lock must be rejected.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'A request without the transaction lock must not contact Paystack.');
+    runtime_assert(empty($GLOBALS['wpdb']->rows), 'A request without the transaction lock must not create a refund attempt.');
+    $GLOBALS['simulate_lock_unavailable'] = false;
+
+    echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
