@@ -998,24 +998,6 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? $data['reference'] ?? ''));
         $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
 
-        if ($this->has_conflicting_refund_id(
-            $transaction_reference,
-            $amount_minor,
-            $environment,
-            $event_reference,
-            $paystack_refund_id
-        )) {
-            wpss_log(
-                sprintf('Paystack refund event for transaction %s carried a refund ID that conflicts with the stored merchant reference. No local state was changed.', $transaction_reference),
-                'warning'
-            );
-            return array(
-                'success' => true,
-                'unmatched' => true,
-                'message' => __('Paystack refund identifiers conflict with the stored attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
-            );
-        }
-
         if ('NGN' !== $currency || $amount_minor <= 0) {
             return array('success' => false, 'error' => __('Paystack refund webhook has an invalid currency or amount.', 'gabata-wpss-extensions'));
         }
@@ -1071,6 +1053,24 @@ final class PaystackGateway extends AbstractPaymentGateway {
             || !in_array(strtolower((string)($transaction['status'] ?? '')), array('success', 'reversed'), true)
             || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
             return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
+        }
+
+        if ($this->has_conflicting_refund_id(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $event_reference,
+            $paystack_refund_id
+        )) {
+            wpss_log(
+                sprintf('Paystack refund event for transaction %s carried a refund ID that conflicts with the stored merchant reference. No local state was changed.', $transaction_reference),
+                'warning'
+            );
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund identifiers conflict with the stored attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
+            );
         }
 
         $stored = PaystackRefundStore::update_for_event(
