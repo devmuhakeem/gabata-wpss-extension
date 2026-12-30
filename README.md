@@ -1,6 +1,6 @@
 ## GABATA – WP Sell Services Extensions
 
-Version 0.2.6 improves administrator-only recovery form for Paystack refunds in `needs-attention` status. It validates bank IDs against Paystack's Nigerian bank list, preserves safe API rejection diagnostics, and verifies the local status update. Customer bank details are sent to Paystack and are not persisted by the extension.
+Version 0.2.7 improves administrator-only recovery form for Paystack refunds in `needs-attention` status. It validates bank IDs against the complete paginated Paystack Nigerian bank list, preserves safe API rejection diagnostics, and verifies the local status update. Customer bank details are sent to Paystack and are not persisted by the extension.
 
 A separate extension plugin for WP Sell Services 2.1.0. The original WP Sell Services plugin remains untouched.
 
@@ -11,6 +11,6 @@ A separate extension plugin for WP Sell Services 2.1.0. The original WP Sell Ser
 - **Phase 3:** Flutterwave, Monnify, and AlatPay integrations.
 - **Phase 4:** additional integrations and production hardening.
 
-The current development release is 0.2.6 and remains staging-only. Pending/processing refunds are not treated as completed; only Paystack's refund.processed webhook completes WPSS reconciliation. Do not enable live payments until the staging checklist passes.
+The current development release is 0.2.7 and remains staging-only. Pending/processing refunds are not treated as completed; only Paystack's refund.processed webhook completes WPSS reconciliation. Do not enable live payments until the staging checklist passes.
 
 See readme.txt, CHANGELOG.md, and docs/PHASE-1-TESTING.md.
