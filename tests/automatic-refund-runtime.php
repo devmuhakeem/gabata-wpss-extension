@@ -263,5 +263,29 @@ namespace {
     runtime_assert(isset($GLOBALS['transients']['wpss_unsettled_' . md5('paystack|70000003')]), 'Processed automatic refund did not set the WPSS unsettled-refund guard.');
     runtime_assert(1 === count($GLOBALS['http_requests']), 'Processed refund must verify the original transaction exactly once.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, and processed-webhook reconciliation.\n";
+    // Case 6: a mismatched transaction ID returned by Paystack must never receive a refund POST.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 79999999,
+            'reference' => verified_payment()['transaction_reference'],
+            'status' => 'success',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 12500,
+        )),
+        paystack_response(array()),
+    );
+    $mismatch = $method->invoke($gateway, verified_payment());
+    runtime_assert(empty($mismatch['success']), 'Mismatched original transaction ID must fail closed.');
+    runtime_assert(2 === count($GLOBALS['http_requests']), 'Mismatched transaction should perform verification and safe reference lookup only.');
+    runtime_assert('GET' === $GLOBALS['http_requests'][0][1]['method'], 'Original transaction verification must use GET.');
+    runtime_assert('GET' === $GLOBALS['http_requests'][1][1]['method'], 'Uncertain refund lookup must use GET.');
+    foreach ($GLOBALS['http_requests'] as $request) {
+        runtime_assert('POST' !== strtoupper((string)($request[1]['method'] ?? '')), 'No Paystack refund POST may be sent for a mismatched transaction ID.');
+    }
+    runtime_assert('initiating' === $GLOBALS['wpdb']->rows[automatic_refund_reference()]['status'], 'Mismatched transaction must leave the attempt held for review.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, and pre-POST transaction identity validation.\n";
 }
