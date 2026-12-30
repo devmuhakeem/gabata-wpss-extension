@@ -38,6 +38,12 @@ jobs:
       - name: Run WPSS gateway contract smoke test
         working-directory: source
         run: php tests/contract-smoke.php
+      - name: Determine plugin version
+        if: matrix.php-version == '8.1' && github.event_name == 'push'
+        working-directory: source
+        run: |
+          VERSION=$(php -r '$source = file_get_contents("gabata-wpss-extension.php"); if (!preg_match("/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m", $source, $matches)) { fwrite(STDERR, "Could not determine plugin version from header.\\n"); exit(1); } echo $matches[1];')
+          echo "PLUGIN_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Build installable plugin ZIP
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         run: |
@@ -46,12 +52,12 @@ jobs:
           cp -R source/includes package/gabata-wpss-extension/
           cp source/readme.txt package/gabata-wpss-extension/
           cd package
-          zip -r gabata-wpss-extension-v0.2.7.zip gabata-wpss-extension
+          zip -r "gabata-wpss-extension-v${PLUGIN_VERSION}.zip" gabata-wpss-extension
       - name: Upload installable plugin ZIP
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: gabata-wpss-extension-v0.2.7
-          path: package/gabata-wpss-extension-v0.2.7.zip
+          name: gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}
+          path: package/gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}.zip
           if-no-files-found: error
           retention-days: 14
