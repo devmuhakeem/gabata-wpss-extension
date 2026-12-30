@@ -67,7 +67,7 @@ namespace {
 
     $gateway = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
     if (!$gateway->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
-    foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode') as $method) {
+    foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode', 'get_nigerian_banks') as $method) {
         if (!$gateway->hasMethod($method)) throw new \RuntimeException('Missing gateway method: ' . $method);
     }
 
@@ -152,6 +152,18 @@ namespace {
         if (strpos($admin_source, $required) === false) {
             throw new \RuntimeException('Missing secure refund recovery control: ' . $required);
         }
+    }
+    if (strpos($admin_source, 'name="bank_id"') === false
+        || strpos($admin_source, 'get_bank_options') === false
+        || strpos($admin_source, 'Select the customer bank') === false
+        || strpos($admin_source, 'Paystack bank ID') !== false) {
+        throw new \\RuntimeException('Refund recovery must offer Paystack bank names with mapped IDs, not a manually typed bank ID.');
+    }
+    $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, 'gabata_paystack_ng_banks_') === false
+        || strpos($gateway_source, '6 * HOUR_IN_SECONDS') === false
+        || strpos($gateway_source, 'perPage=100&page=') === false) {
+        throw new \\RuntimeException('Paystack bank selector must use cached, paginated bank data.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
