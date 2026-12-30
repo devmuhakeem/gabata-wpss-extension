@@ -72,7 +72,7 @@ namespace {
     }
 
     $admin = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundAdmin::class);
-    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'format_order_ids') as $method) {
+    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'format_order_ids', 'render_recovery_notice') as $method) {
         if (!$admin->hasMethod($method)) throw new \RuntimeException('Missing refund-admin method: ' . $method);
     }
     $format_orders = $admin->getMethod('format_order_ids');
@@ -142,10 +142,15 @@ namespace {
         throw new \RuntimeException('Missing needs-attention recovery method.');
     }
     $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
-    foreach (array('admin_post_gabata_retry_paystack_refund', 'current_user_can', 'check_admin_referer', 'Retry Existing Refund') as $required) {
+    foreach (array('admin_post_gabata_retry_paystack_refund', 'admin_notices', 'store_recovery_notice', 'render_recovery_notice', 'set_transient', 'delete_transient', 'Retry Existing Refund') as $required) {
         if (strpos($admin_source, $required) === false) {
             throw new \RuntimeException('Missing secure refund recovery control: ' . $required);
         }
+    }
+    if (strpos($admin_source, 'gabata_paystack_recovery_notice_') === false
+        || strpos($admin_source, 'Customer bank details are sent') === false
+        || strpos($admin_source, '\$_POST[\'account_number\']') === false) {
+        throw new \\RuntimeException('Recovery feedback must be user-scoped and must not expose submitted bank details.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
