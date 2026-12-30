@@ -4,7 +4,7 @@ Tags: wp-sell-services, paystack, payments
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 0.2.6
+Stable tag: 0.2.7
 License: GPL-2.0-or-later
 
 A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
@@ -46,7 +46,7 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * Only a short-lived, user-specific sanitized result message is retained. Customer account details are not stored in the notice.
 
 == Needs-attention recovery safeguards ==
-* The submitted bank ID is checked against Paystack's Nigerian bank list before the retry request is sent.
+* The submitted bank ID is checked against all pages of Paystack's Nigerian bank list (up to 100 records per page) before the retry request is sent.
 * Paystack API rejection messages and HTTP status are retained for the administrator when the existing refund remains unresolved.
 * The locally stored status is re-read after a retry response; an unconfirmed database update is reported as requiring review.
 * Uncertain network outcomes remain locked to prevent duplicate retry requests. Customer account details are not stored or logged.
