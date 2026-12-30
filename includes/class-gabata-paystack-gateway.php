@@ -1055,20 +1055,110 @@ final class PaystackGateway extends AbstractPaymentGateway {
             set_transient('wpss_unsettled_' . md5(self::ID . '|' . (string)$transaction['id']), 1, WEEK_IN_SECONDS);
         }
 
-        do_action(
-            'wpss_gateway_refund_received',
-            self::ID,
+        $wpss_context = array(
+            'refund_id' => $refund_id,
+            'currency' => 'NGN',
+        ) + ((int)($stored['wpss_order_id'] ?? 0) > 0
+            ? array('order_id' => (int)$stored['wpss_order_id'])
+            : array());
+
+        if (!$this->dispatch_wpss_refund_received(
             (string)$transaction['id'],
             (float)$amount_minor / 100,
-            array(
-                'refund_id' => $refund_id,
-                'currency' => 'NGN',
-            ) + ((int)($stored['wpss_order_id'] ?? 0) > 0
-                ? array('order_id' => (int)$stored['wpss_order_id'])
-                : array())
-        );
+            $wpss_context
+        )) {
+            wpss_log(
+                sprintf('Processed Paystack refund for transaction %s could not safely acquire all WPSS order refund locks. WPSS reconciliation was deferred.', (string)$transaction['id']),
+                'warning'
+            );
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Paystack confirmed the refund, but WP Sell Services order locks could not be acquired safely. Retry this webhook; WP Sell Services was not changed by this attempt.', 'gabata-wpss-extensions'),
+            );
+        }
 
         return array('success' => true, 'message' => __('Processed Paystack refund reconciled with WP Sell Services.', 'gabata-wpss-extensions'));
+    }
+
+    /**
+     * Run WPSS refund reconciliation while holding its own order-level locks.
+     *
+     * WPSS acquires these same locks internally. Its OrderService lock is
+     * re-entrant on the same database connection, so WPSS can safely nest
+     * its hold while this outer hold prevents its deferred unlocked fallback.
+     */
+    private function dispatch_wpss_refund_received(string $transaction_id, float $amount, array $context): bool {
+        if (!class_exists('\\WPSellServices\\Services\\OrderService')
+            || !method_exists('\\WPSellServices\\Services\\OrderService', 'acquire_refund_lock')
+            || !method_exists('\\WPSellServices\\Services\\OrderService', 'release_refund_lock')) {
+            return false;
+        }
+
+        global $wpdb;
+        $order_ids = array();
+        $explicit_order_id = (int)($context['order_id'] ?? 0);
+
+        if ($explicit_order_id > 0) {
+            $order_ids = array($explicit_order_id);
+        } else {
+            if (!is_object($wpdb) || !method_exists($wpdb, 'prepare')
+                || !method_exists($wpdb, 'get_var') || !method_exists($wpdb, 'get_results')) {
+                return false;
+            }
+
+            $table = $wpdb->prefix . 'wpss_orders';
+            $like = method_exists($wpdb, 'esc_like') ? $wpdb->esc_like($table) : addcslashes($table, '_%\\\\');
+            $found_table = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $like));
+            if ((string)$found_table !== $table || !empty($wpdb->last_error)) {
+                return false;
+            }
+
+            $transaction_ids = array($transaction_id);
+            $charge_id = sanitize_text_field((string)($context['charge_id'] ?? ''));
+            if ('' !== $charge_id && !in_array($charge_id, $transaction_ids, true)) {
+                $transaction_ids[] = $charge_id;
+            }
+            $placeholders = implode(', ', array_fill(0, count($transaction_ids), '%s'));
+            $sql = $wpdb->prepare(
+                "SELECT id FROM {$table} WHERE transaction_id IN ({$placeholders}) ORDER BY id ASC",
+                $transaction_ids
+            );
+            $rows = $wpdb->get_results($sql, ARRAY_A);
+            if (!is_array($rows) || !empty($wpdb->last_error)) {
+                return false;
+            }
+
+            foreach ($rows as $row) {
+                $id = (int)(is_array($row) ? ($row['id'] ?? 0) : ($row->id ?? 0));
+                if ($id <= 0) {
+                    return false;
+                }
+                $order_ids[] = $id;
+            }
+            $order_ids = array_values(array_unique($order_ids));
+            sort($order_ids, SORT_NUMERIC);
+        }
+
+        $locked_ids = array();
+        try {
+            foreach ($order_ids as $order_id) {
+                if (!\\WPSellServices\\Services\\OrderService::acquire_refund_lock($order_id)) {
+                    return false;
+                }
+                $locked_ids[] = $order_id;
+            }
+
+            do_action('wpss_gateway_refund_received', self::ID, $transaction_id, $amount, $context);
+            return true;
+        } catch (\\Throwable $error) {
+            wpss_log('WPSS refund reconciliation raised an exception while GABATA held the order locks: ' . $error->getMessage(), 'error');
+            return false;
+        } finally {
+            foreach (array_reverse($locked_ids) as $order_id) {
+                \\WPSellServices\\Services\\OrderService::release_refund_lock($order_id);
+            }
+        }
     }
 
     public function handle_webhook_callback(): void {
