@@ -95,8 +95,10 @@ namespace {
             preg_match("/paystack_refund_id = '([^']+)'/", $query, $paystack_id);
             preg_match("/environment = '([^']+)'/", $query, $environment);
             preg_match("/transaction_reference = '([^']+)'/", $query, $transaction_reference);
+            preg_match("/transaction_id = '([^']+)'/", $query, $transaction_id);
             preg_match('/amount_minor = ([0-9]+)/', $query, $amount);
             $allows_empty_id = false !== strpos($query, "OR paystack_refund_id = ''");
+            if (empty($ref[1]) && empty($paystack_id[1]) && empty($transaction_reference[1]) && empty($transaction_id[1])) return array();
             foreach ($this->rows as $row) {
                 if (!empty($ref[1]) && $row['refund_reference'] !== $ref[1]) continue;
                 if (!empty($paystack_id[1])) {
@@ -105,7 +107,12 @@ namespace {
                 }
                 if (!empty($environment[1]) && $row['environment'] !== $environment[1]) continue;
                 if (!empty($transaction_reference[1]) && $row['transaction_reference'] !== $transaction_reference[1]) continue;
+                if (!empty($transaction_id[1]) && $row['transaction_id'] !== $transaction_id[1]) continue;
                 if (!empty($amount[1]) && (int)$row['amount_minor'] !== (int)$amount[1]) continue;
+                if (false !== strpos($query, 'status IN (')) {
+                    preg_match('/status IN \\(([^)]+)\\)/', $query, $status_list);
+                    if (!empty($status_list[1]) && false === strpos($status_list[1], "'" . $row['status'] . "'")) continue;
+                }
                 $matches[] = $row;
             }
             return $matches;
