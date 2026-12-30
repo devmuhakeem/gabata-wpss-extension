@@ -1089,9 +1089,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
      * its hold while this outer hold prevents its deferred unlocked fallback.
      */
     private function dispatch_wpss_refund_received(string $transaction_id, float $amount, array $context): bool {
-        if (!class_exists('\\WPSellServices\\Services\\OrderService')
-            || !method_exists('\\WPSellServices\\Services\\OrderService', 'acquire_refund_lock')
-            || !method_exists('\\WPSellServices\\Services\\OrderService', 'release_refund_lock')) {
+        if (!class_exists('\WPSellServices\Services\OrderService')
+            || !method_exists('\WPSellServices\Services\OrderService', 'acquire_refund_lock')
+            || !method_exists('\WPSellServices\Services\OrderService', 'release_refund_lock')) {
             return false;
         }
 
@@ -1143,7 +1143,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $locked_ids = array();
         try {
             foreach ($order_ids as $order_id) {
-                if (!\\WPSellServices\\Services\\OrderService::acquire_refund_lock($order_id)) {
+                if (!\WPSellServices\Services\OrderService::acquire_refund_lock($order_id)) {
                     return false;
                 }
                 $locked_ids[] = $order_id;
@@ -1151,12 +1151,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
             do_action('wpss_gateway_refund_received', self::ID, $transaction_id, $amount, $context);
             return true;
-        } catch (\\Throwable $error) {
+        } catch (\Throwable $error) {
             wpss_log('WPSS refund reconciliation raised an exception while GABATA held the order locks: ' . $error->getMessage(), 'error');
             return false;
         } finally {
             foreach (array_reverse($locked_ids) as $order_id) {
-                \\WPSellServices\\Services\\OrderService::release_refund_lock($order_id);
+                \WPSellServices\Services\OrderService::release_refund_lock($order_id);
             }
         }
     }
