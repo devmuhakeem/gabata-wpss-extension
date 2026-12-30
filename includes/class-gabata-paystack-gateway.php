@@ -977,7 +977,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         }
 
         if (in_array($status, array('pending', 'processing', 'needs-attention', 'failed'), true)) {
-            PaystackRefundStore::update_for_event(
+            $updated = PaystackRefundStore::update_for_event(
                 $transaction_reference,
                 $amount_minor,
                 $environment,
@@ -985,6 +985,17 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 $event_reference,
                 $paystack_refund_id
             );
+            if (!is_array($updated)) {
+                wpss_log(
+                    sprintf('Paystack refund event %s for transaction %s could not be persisted. Returning a retryable response.', $event, $transaction_reference),
+                    'error'
+                );
+                return array(
+                    'success' => false,
+                    'retryable' => true,
+                    'error' => __('Paystack refund status could not be saved locally. Retry this webhook; no WP Sell Services order was changed.', 'gabata-wpss-extensions'),
+                );
+            }
         }
 
         if (in_array($status, array('pending', 'processing'), true)) {
@@ -1038,9 +1049,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 'error'
             );
             return array(
-                'success' => true,
+                'success' => false,
+                'retryable' => true,
                 'unmatched' => true,
-                'message' => __('Paystack refund was received but could not be safely matched to a stored refund attempt. WP Sell Services was not changed; administrator review is required.', 'gabata-wpss-extensions'),
+                'error' => __('Paystack reported a processed refund, but GABATA could not persist a unique matching refund attempt. Retry this webhook; WP Sell Services was not changed.', 'gabata-wpss-extensions'),
             );
         }
 
