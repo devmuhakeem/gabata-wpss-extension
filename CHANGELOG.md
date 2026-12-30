@@ -1,3 +1,9 @@
+## 0.2.5
+- Display needs-attention recovery outcomes using a one-time, user-specific WordPress admin notice instead of relying on the dashboard widget being rendered.
+- Show the safe recovery result message, including why a retry was not submitted or why its outcome remains uncertain.
+- Redact 10-digit sequences and expire notice data after five minutes; submitted account and bank details are not stored.
+- Extend contract smoke checks for global notice registration and transient-based result handling.
+
 ## 0.2.4
 - Fix Paystack refund webhook matching by accepting the merchant-supplied refund identifier from `data.reference` when `data.refund_reference` is null or absent. This allows processed refund events to reconcile against the exact stored refund attempt.
 - Add a regression smoke check for the Paystack webhook field mapping.
