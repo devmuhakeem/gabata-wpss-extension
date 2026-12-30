@@ -1,3 +1,11 @@
+## v0.2.5 recovery notification test
+- Submit the needs-attention recovery form with invalid details and confirm a global WordPress admin error notice appears; no Paystack retry is sent.
+- With a fresh eligible test refund, submit valid customer details and confirm a global notice appears after redirect, regardless of dashboard widget visibility.
+- Confirm the notice distinguishes accepted, rejected, and uncertain outcomes and displays a safe, concise error when available.
+- Confirm the refund widget reflects the persisted local status after reload.
+- Confirm account number and bank ID do not appear in notices, URLs, logs, or extension database records.
+- If the outcome is uncertain and status remains `retrying`, do not resubmit; inspect the existing Paystack refund in the dashboard first.
+
 ## v0.2.4 regression test: Paystack refund reference field
 - Confirm the Paystack `refund.processed` payload includes `data.reference` and may set `data.refund_reference` to `null`.
 - Confirm the webhook handler uses `data.reference` as the exact local refund reference when `refund_reference` is empty.
@@ -8,7 +16,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.3 (needs-attention recovery; staging verification required)
+**Release:** 0.2.5 (recovery notifications and diagnostics; staging verification required)
 
 ## Before testing
 
