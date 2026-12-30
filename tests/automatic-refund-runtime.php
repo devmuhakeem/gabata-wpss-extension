@@ -82,6 +82,7 @@ namespace {
         public bool $fail_status_update = false;
         public bool $fail_processed_total_query = false;
         public bool $fail_wpss_refund_sum_query = false;
+        public bool $fail_refund_lookup_queries = false;
         public function prepare($query, ...$args) {
             if (1 === count($args) && is_array($args[0])) $args = $args[0];
             $i = 0;
@@ -150,6 +151,10 @@ namespace {
             return $matches;
         }
         public function get_row($query, $format = null) {
+            if ($this->fail_refund_lookup_queries) {
+                $this->last_error = 'Simulated refund attempt lookup failure';
+                return null;
+            }
             $matches = $this->matching_rows($query);
             return $matches[0] ?? null;
         }
@@ -927,6 +932,33 @@ namespace {
     $missing_wpss_ledger = $gateway->process_refund('70000020', 25.00, 'Test missing ledger');
     runtime_assert(empty($missing_wpss_ledger['success']), 'A missing WPSS orders table must block a new refund.');
     runtime_assert(0 === count($GLOBALS['http_requests']), 'A missing WPSS orders table must not contact Paystack.');
+
+    // Case 25: an active-refund lookup database error must not permit a second Paystack refund.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->fail_refund_lookup_queries = true;
+    $GLOBALS['http_requests'] = array();
+    $failed_active_lookup = $gateway->process_refund('70000021', 25.00, 'Test active lookup failure');
+    runtime_assert(empty($failed_active_lookup['success']), 'An active-refund lookup database error must block a new refund.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'An active-refund lookup error must not contact Paystack.');
+
+    // Case 26: a webhook attempt lookup database error must request Paystack retry, not acknowledge unmatched.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->fail_refund_lookup_queries = true;
+    $GLOBALS['actions'] = array();
+    $lookup_error_event = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90067,
+            'reference' => 'gabata_refund_lookup_error_000000000000000000000000',
+            'transaction_reference' => 'gabata_14141414-1414-4141-8141-141414141414',
+            'amount' => 2500,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(empty($lookup_error_event['success']) && !empty($lookup_error_event['retryable']), 'A webhook attempt lookup database error must be retryable, not acknowledged as unmatched.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'A webhook lookup error must not emit the WPSS refund action.');
 
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
