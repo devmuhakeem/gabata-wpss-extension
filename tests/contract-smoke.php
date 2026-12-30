@@ -146,7 +146,7 @@ namespace {
         if (strpos($admin_source, $required) === false) throw new \RuntimeException('Recovery results must use one-time global admin notices.');
     }
     if (strpos($admin_source, 'account_number') === false || strpos($admin_source, 'preg_replace') === false) {
-        throw new \\RuntimeException('Recovery notice handling must redact potential account details.');
+        throw new \RuntimeException('Recovery notice handling must redact potential account details.');
     }
     foreach (array('admin_post_gabata_retry_paystack_refund', 'current_user_can', 'check_admin_referer', 'Retry Existing Refund') as $required) {
         if (strpos($admin_source, $required) === false) {
