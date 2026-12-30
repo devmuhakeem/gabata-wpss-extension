@@ -9,7 +9,6 @@ declare(strict_types=1);
 define('ABSPATH', __DIR__ . '/');
 require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
 
-use GABATA\WPSS\Gateways\PaystackRefundStore;
 
 final class RuntimeLockWpdb {
     private mysqli $connection;
@@ -73,7 +72,7 @@ $second->set_charset('utf8mb4');
 try {
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
     lock_assert(
-        PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        \GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
         'First independent MySQL connection should acquire the transaction lock.'
     );
 
@@ -82,42 +81,42 @@ try {
     // named lock recursively; one release must leave the outer hold intact.
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
     lock_assert(
-        PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        \GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
         'The owning connection should be able to reacquire its own transaction lock recursively.'
     );
-    PaystackRefundStore::release_transaction_lock('70000012', 'test');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::release_transaction_lock('70000012', 'test');
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($second);
     lock_assert(
-        !PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        !\GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
         'Second independent MySQL connection must remain blocked while the first connection retains its outer lock.'
     );
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
-    PaystackRefundStore::release_transaction_lock('70000012', 'test');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::release_transaction_lock('70000012', 'test');
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($second);
     lock_assert(
-        PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        \GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
         'Second connection should acquire the lock after the first connection releases it.'
     );
-    PaystackRefundStore::release_transaction_lock('70000012', 'test');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::release_transaction_lock('70000012', 'test');
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
     lock_assert(
-        PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
+        \GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'test'),
         'Test-environment lock should be available.'
     );
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($second);
     lock_assert(
-        PaystackRefundStore::acquire_transaction_lock('70000012', 'live'),
+        \GABATA\WPSS\Gateways\PaystackRefundStore::acquire_transaction_lock('70000012', 'live'),
         'Live and test environments must use independent lock names.'
     );
 
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($first);
-    PaystackRefundStore::release_transaction_lock('70000012', 'test');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::release_transaction_lock('70000012', 'test');
     $GLOBALS['wpdb'] = new RuntimeLockWpdb($second);
-    PaystackRefundStore::release_transaction_lock('70000012', 'live');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::release_transaction_lock('70000012', 'live');
 
     echo "PASS: production transaction-lock helper serializes two independent MySQL sessions and isolates environments.\\n";
 } finally {
