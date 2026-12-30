@@ -136,7 +136,7 @@ namespace {
 
     // Case 1: pending refund is persisted; duplicate notification cannot settle or POST again.
     $GLOBALS['http_queue'] = array(
-        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN')),
+        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN', 'amount' => 12500)),
         paystack_response(array('id' => 90001, 'reference' => automatic_refund_reference(), 'transaction_reference' => verified_payment()['transaction_reference'], 'amount' => 12500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending')),
     );
     $first = $method->invoke($gateway, verified_payment());
@@ -153,7 +153,7 @@ namespace {
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
     $GLOBALS['http_requests'] = array();
     $GLOBALS['http_queue'] = array(
-        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN')),
+        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN', 'amount' => 12500)),
         new \WP_Error('timeout', 'Simulated timeout after Paystack accepted the refund.'),
         paystack_response(array('id' => 90002, 'reference' => automatic_refund_reference(), 'transaction_reference' => verified_payment()['transaction_reference'], 'amount' => 12500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processing')),
     );
@@ -167,7 +167,7 @@ namespace {
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
     $GLOBALS['http_requests'] = array();
     $GLOBALS['http_queue'] = array(
-        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN')),
+        paystack_response(array('id' => 70000001, 'reference' => verified_payment()['transaction_reference'], 'status' => 'success', 'currency' => 'NGN', 'amount' => 12500)),
         new \WP_Error('timeout', 'Simulated POST timeout.'),
         new \WP_Error('lookup_timeout', 'Simulated lookup timeout.'),
     );
