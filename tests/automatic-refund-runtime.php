@@ -29,7 +29,21 @@ namespace {
     function wp_safe_remote_request($url, $args) {
         $GLOBALS['http_requests'][] = array($url, $args);
         if (!count($GLOBALS['http_queue'])) return new \WP_Error('no_mock', 'No mocked HTTP response.');
-        return array_shift($GLOBALS['http_queue']);
+        $response = array_shift($GLOBALS['http_queue']);
+        if (!empty($GLOBALS['simulate_processed_webhook_during_refund'])
+            && false !== strpos($url, '/refund')
+            && is_object($GLOBALS['wpdb'] ?? null)) {
+            $GLOBALS['simulate_processed_webhook_during_refund'] = false;
+            foreach ($GLOBALS['wpdb']->rows as &$refund_row) {
+                if ('initiating' === ($refund_row['status'] ?? '')) {
+                    $refund_row['status'] = 'processed';
+                    $refund_row['paystack_refund_id'] = '90041';
+                    break;
+                }
+            }
+            unset($refund_row);
+        }
+        return $response;
     }
     function wp_remote_retrieve_response_code($response) { return (int)($response['response']['code'] ?? 0); }
     function wp_remote_retrieve_body($response) { return (string)($response['body'] ?? ''); }
@@ -565,5 +579,28 @@ namespace {
     runtime_assert(5000 === (int)$GLOBALS['wpdb']->rows[$remaining_full_refund['refund_id']]['amount_minor'], 'Remaining full refund must equal exactly the outstanding 5000 minor units.');
     runtime_assert(10000 === PaystackRefundStore::processed_total_minor($full_transaction, 'test') + (int)$GLOBALS['wpdb']->rows[$remaining_full_refund['refund_id']]['amount_minor'], 'Cumulative refunds must not exceed the original transaction amount.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, targeted WPSS order reconciliation, cumulative partial refunds, duplicate partial webhook delivery, ledger parity guard, and final-balance refund handling.\n";
+    // Case 12: a processed webhook wins a race against a stale pending API response.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpss_recorded_refund_minor'] = 0;
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['simulate_processed_webhook_during_refund'] = true;
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000010, 'reference' => 'gabata_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            'status' => 'success', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+        paystack_response(array(
+            'id' => 90041,
+            'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000010'), 0, 32),
+            'transaction_reference' => 'gabata_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            'transaction' => array('id' => 70000010, 'reference' => 'gabata_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'),
+            'amount' => 4000, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending',
+        )),
+    );
+    $raced_refund = $gateway->process_refund('70000010', 40.0, 'Concurrent webhook race');
+    runtime_assert(!empty($raced_refund['success']) && 'processed' === $raced_refund['status'], 'A concurrently persisted processed webhook must override the stale pending API response.');
+    runtime_assert('processed' === $GLOBALS['wpdb']->rows[$raced_refund['refund_id']]['status'], 'Concurrent processed state must remain authoritative in the refund store.');
+    runtime_assert(!$GLOBALS['simulate_processed_webhook_during_refund'], 'The race simulation must be consumed exactly once.');
+
+    echo "PASS: concurrency test for processed webhook precedence passed with existing refund runtime suite.\n";
 }
