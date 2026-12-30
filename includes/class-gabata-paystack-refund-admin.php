@@ -98,6 +98,18 @@ final class PaystackRefundAdmin {
         echo '<div class="notice ' . esc_attr($class) . ' is-dismissible"><p>' . esc_html((string)$notice['message']) . '</p></div>';
     }
 
+    /** Load Paystack's current-environment bank list for the recovery selector. */
+    private static function get_bank_options() {
+        if (!class_exists(PaystackGateway::class)) {
+            $abstract = '\WPSellServices\Integrations\Gateways\AbstractPaymentGateway';
+            if (!class_exists($abstract) || !defined('GABATA_WPSS_EXT_PATH')) {
+                return new \WP_Error('gabata_gateway_unavailable', __('The Paystack gateway is not available to load bank options.', 'gabata-wpss-extensions'));
+            }
+            require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
+        }
+        return (new PaystackGateway())->get_nigerian_banks();
+    }
+
     public static function render_dashboard_widget(): void {
         if (!current_user_can('manage_options')) {
             return;
@@ -142,9 +154,21 @@ final class PaystackRefundAdmin {
                 echo '<input type="hidden" name="action" value="gabata_retry_paystack_refund">';
                 echo '<input type="hidden" name="refund_reference" value="' . esc_attr($reference) . '">';
                 wp_nonce_field('gabata_retry_paystack_refund_' . $reference);
+                $banks = self::get_bank_options();
                 echo '<p><label>' . esc_html__('Customer account number', 'gabata-wpss-extensions') . '<br><input type="text" name="account_number" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="off" required></label></p>';
-                echo '<p><label>' . esc_html__('Paystack bank ID', 'gabata-wpss-extensions') . '<br><input type="text" name="bank_id" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" autocomplete="off" required></label></p>';
-                echo '<p><button type="submit" class="button button-primary">' . esc_html__('Retry Existing Refund', 'gabata-wpss-extensions') . '</button></p>';
+                if (is_wp_error($banks)) {
+                    echo '<p class="notice notice-error inline"><strong>' . esc_html__('Bank list unavailable:', 'gabata-wpss-extensions') . '</strong> ' . esc_html($banks->get_error_message()) . '</p>';
+                    echo '<p class="description">' . esc_html__('The recovery form is disabled until GABATA can retrieve the verified Paystack bank list. Do not guess a bank ID.', 'gabata-wpss-extensions') . '</p>';
+                } else {
+                    echo '<p><label>' . esc_html__('Customer bank', 'gabata-wpss-extensions') . '<br><select name="bank_id" required>';
+                    echo '<option value="">' . esc_html__('Select the customer bank', 'gabata-wpss-extensions') . '</option>';
+                    foreach ($banks as $bank) {
+                        echo '<option value="' . esc_attr((string)$bank['id']) . '">' . esc_html((string)$bank['name']) . '</option>';
+                    }
+                    echo '</select></label></p>';
+                    echo '<p class="description">' . esc_html__('Bank IDs are selected automatically from Paystack’s Nigerian bank list for the active Test/Live environment.', 'gabata-wpss-extensions') . '</p>';
+                    echo '<p><button type="submit" class="button button-primary">' . esc_html__('Retry Existing Refund', 'gabata-wpss-extensions') . '</button></p>';
+                }
                 echo '</form></details>';
             } elseif ('retrying' === $status) {
                 echo esc_html__('Retry outcome being checked', 'gabata-wpss-extensions');
