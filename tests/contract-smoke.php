@@ -151,7 +151,7 @@ namespace {
         || strpos($admin_source, 'admin_notices') === false
         || strpos($admin_source, 'set_transient') === false
         || strpos($admin_source, 'delete_transient') === false) {
-        throw new \\RuntimeException('Recovery feedback must be user-scoped and rendered as a one-time global admin notice.');
+        throw new \RuntimeException('Recovery feedback must be user-scoped and rendered as a one-time global admin notice.');
     }
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
