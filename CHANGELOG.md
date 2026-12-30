@@ -1,4 +1,5 @@
 ## 0.2.5
+- Correct PHP namespace escaping in the recovery-notice smoke test.
 - Display needs-attention recovery outcomes using a one-time, user-specific WordPress admin notice instead of relying on the dashboard widget being rendered.
 - Show the safe recovery result message, including why a retry was not submitted or why its outcome remains uncertain.
 - Redact 10-digit sequences and expire notice data after five minutes; submitted account and bank details are not stored.
