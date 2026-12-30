@@ -69,7 +69,11 @@ namespace {
             if (preg_match("/environment = '([^']+)'/", $query, $e) && $this->rows[$ref]['environment'] !== $e[1]) return null;
             if (preg_match("/transaction_reference = '([^']+)'/", $query, $t) && $this->rows[$ref]['transaction_reference'] !== $t[1]) return null;
             if (preg_match('/amount_minor = ([0-9]+)/', $query, $a) && (int)$this->rows[$ref]['amount_minor'] !== (int)$a[1]) return null;
-            if (preg_match("/paystack_refund_id = '([^']+)'/", $query, $p) && $this->rows[$ref]['paystack_refund_id'] !== $p[1]) return null;
+            if (preg_match("/paystack_refund_id = '([^']+)'/", $query, $p)) {
+                $stored_id = (string)$this->rows[$ref]['paystack_refund_id'];
+                $allows_empty_id = false !== strpos($query, "OR paystack_refund_id = ''");
+                if ($stored_id !== $p[1] && !($allows_empty_id && '' === $stored_id)) return null;
+            }
             return $this->rows[$ref];
         }
         public function query($query) {
@@ -287,5 +291,47 @@ namespace {
     }
     runtime_assert('initiating' === $GLOBALS['wpdb']->rows[automatic_refund_reference()]['status'], 'Mismatched transaction must leave the attempt held for review.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, and pre-POST transaction identity validation.\n";
+    // Case 7: conflicting merchant reference and Paystack refund ID must not match.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $conflict_reference = 'gabata_unsettled_' . substr(hash('sha256', 'paystack|70000004'), 0, 32);
+    $conflict_transaction_reference = 'gabata_dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000004',
+        'transaction_reference' => $conflict_transaction_reference,
+        'refund_reference' => $conflict_reference,
+        'amount_minor' => 5000,
+        'environment' => 'test',
+    )), 'Could not seed conflicting-identifier test refund.');
+    PaystackRefundStore::update($conflict_reference, 'test', 'pending', '90010');
+    $conflict = PaystackRefundStore::update_for_event(
+        $conflict_transaction_reference, 5000, 'test', 'processed', $conflict_reference, '90011'
+    );
+    runtime_assert(null === $conflict, 'Conflicting merchant reference and Paystack refund ID must be rejected.');
+    runtime_assert('pending' === $GLOBALS['wpdb']->rows[$conflict_reference]['status'], 'Conflicting identifiers must not change refund status.');
+    runtime_assert('90010' === $GLOBALS['wpdb']->rows[$conflict_reference]['paystack_refund_id'], 'Conflicting identifiers must not overwrite the stored Paystack refund ID.');
+
+    // A wrong explicit merchant reference must not fall back to a matching Paystack ID.
+    $wrong_reference = PaystackRefundStore::update_for_event(
+        $conflict_transaction_reference, 5000, 'test', 'processed', 'gabata_wrong_reference', '90010'
+    );
+    runtime_assert(null === $wrong_reference, 'Wrong explicit merchant reference must block Paystack-ID fallback.');
+    runtime_assert('pending' === $GLOBALS['wpdb']->rows[$conflict_reference]['status'], 'Wrong reference must leave the stored refund unchanged.');
+
+    // A matching merchant reference may bind an ID once when the record has no ID.
+    $unbound_reference = 'gabata_unsettled_' . substr(hash('sha256', 'paystack|70000005'), 0, 32);
+    $unbound_transaction_reference = 'gabata_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000005',
+        'transaction_reference' => $unbound_transaction_reference,
+        'refund_reference' => $unbound_reference,
+        'amount_minor' => 5000,
+        'environment' => 'test',
+    )), 'Could not seed unbound-ID test refund.');
+    $bound = PaystackRefundStore::update_for_event(
+        $unbound_transaction_reference, 5000, 'test', 'processed', $unbound_reference, '90012'
+    );
+    runtime_assert(is_array($bound) && 'processed' === $bound['status'], 'Matching merchant reference should permit first-time Paystack ID binding.');
+    runtime_assert('90012' === $GLOBALS['wpdb']->rows[$unbound_reference]['paystack_refund_id'], 'First-time Paystack refund ID was not stored.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, and strict refund webhook identifier matching.\n";
 }
