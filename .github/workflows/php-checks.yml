@@ -35,9 +35,13 @@ jobs:
           php -l includes/class-gabata-paystack-refund-store.php
           php -l includes/class-gabata-paystack-refund-admin.php
           php -l tests/contract-smoke.php
+          php -l tests/automatic-refund-runtime.php
       - name: Run WPSS gateway contract smoke test
         working-directory: source
         run: php tests/contract-smoke.php
+      - name: Run automatic refund runtime tests
+        working-directory: source
+        run: php tests/automatic-refund-runtime.php
       - name: Determine plugin version
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         working-directory: source
