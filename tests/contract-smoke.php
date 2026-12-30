@@ -128,21 +128,21 @@ namespace {
     }
 
     // Terminal-state regression: a late failed event must not downgrade processed.
-    \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'failed');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'failed');
     if (strpos($wpdb->last_query, "status <> 'processed'") === false) {
-        throw new \\RuntimeException('A delayed failed event must not downgrade a processed refund.');
+        throw new \RuntimeException('A delayed failed event must not downgrade a processed refund.');
     }
     // Non-terminal events must not overwrite either terminal state.
-    \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'pending');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'pending');
     if (strpos($wpdb->last_query, "status <> 'processed'") === false
         || strpos($wpdb->last_query, "status <> 'failed'") === false) {
-        throw new \\RuntimeException('Pending events must not overwrite processed or failed refund states.');
+        throw new \RuntimeException('Pending events must not overwrite processed or failed refund states.');
     }
     // A later authoritative processed event must still be able to resolve failed.
-    \\GABATA\\WPSS\\Gateways\\PaystackRefundStore::update('attempt_a', 'test', 'processed');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'processed');
     if (strpos($wpdb->last_query, "status <> 'processed'") !== false
         || strpos($wpdb->last_query, "status <> 'failed'") !== false) {
-        throw new \\RuntimeException('A processed event must be able to resolve an earlier failed state.');
+        throw new \RuntimeException('A processed event must be able to resolve an earlier failed state.');
     }
 
     // A uniquely matched event returns the persisted state after the update.
