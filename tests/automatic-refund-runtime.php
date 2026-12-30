@@ -585,6 +585,12 @@ namespace {
     $GLOBALS['http_requests'] = array();
     $GLOBALS['simulate_processed_webhook_during_refund'] = true;
     $GLOBALS['http_queue'] = array(
+        // process_refund() verifies the transaction, then request_refund() verifies
+        // it again immediately before creating the refund.
+        paystack_response(array(
+            'id' => 70000010, 'reference' => 'gabata_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            'status' => 'success', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
         paystack_response(array(
             'id' => 70000010, 'reference' => 'gabata_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
             'status' => 'success', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
