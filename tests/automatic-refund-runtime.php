@@ -79,6 +79,7 @@ namespace {
         public string $last_error = '';
         public bool $wpss_table_missing = false;
         public bool $wpss_lookup_error = false;
+        public bool $fail_status_update = false;
         public function prepare($query, ...$args) {
             if (1 === count($args) && is_array($args[0])) $args = $args[0];
             $i = 0;
@@ -172,6 +173,7 @@ namespace {
             }
             if (!preg_match("/SET status = '([^']+)'/", $query, $s)
                 || !preg_match("/WHERE refund_reference = '([^']+)' AND environment = '([^']+)'/", $query, $w)) return 0;
+            if ($this->fail_status_update) return 0;
             $ref = $w[1];
             if (!isset($this->rows[$ref]) || $this->rows[$ref]['environment'] !== $w[2]) return 0;
             $old = $this->rows[$ref]['status'];
@@ -874,6 +876,20 @@ namespace {
     $error_event = $gateway->handle_webhook(array('event' => 'refund.processed', 'data' => array('id' => 90064, 'reference' => $error_ref, 'transaction_reference' => $error_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed')));
     runtime_assert(empty($error_event['success']) && !empty($error_event['retryable']), 'WPSS order lookup error must be retryable.');
     runtime_assert(0 === count($GLOBALS['actions']), 'WPSS order lookup error must not emit the WPSS action.');
+
+    // Case 21: failed local persistence for a non-terminal refund event must request retry.
+    \\WPSellServices\\Services\\OrderService::reset();
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['actions'] = array();
+    $persistence_ref = 'gabata_refund_status_persistence_retry_000000000000000000';
+    $persistence_tx_ref = 'gabata_13131313-1313-4131-8131-131313131313';
+    runtime_assert(PaystackRefundStore::create(array('transaction_id' => '70000017', 'transaction_reference' => $persistence_tx_ref, 'refund_reference' => $persistence_ref, 'amount_minor' => 2500, 'environment' => 'test')), 'Could not seed status-persistence retry test.');
+    PaystackRefundStore::update($persistence_ref, 'test', 'initiating');
+    $GLOBALS['wpdb']->fail_status_update = true;
+    $persistence_event = $gateway->handle_webhook(array('event' => 'refund.pending', 'data' => array('id' => 90065, 'reference' => $persistence_ref, 'transaction_reference' => $persistence_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending')));
+    runtime_assert(empty($persistence_event['success']) && !empty($persistence_event['retryable']), 'Failed local persistence of pending refund status must return a retryable failure.');
+    runtime_assert('initiating' === $GLOBALS['wpdb']->rows[$persistence_ref]['status'], 'Failed status persistence must not mutate the stored refund row.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'A pending refund status must never trigger WPSS order reconciliation.');
 
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
