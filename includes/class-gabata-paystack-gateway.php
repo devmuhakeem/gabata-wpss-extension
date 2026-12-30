@@ -947,6 +947,32 @@ final class PaystackGateway extends AbstractPaymentGateway {
         }
     }
 
+    /**
+     * Identify a definite merchant-reference / Paystack-ID conflict separately
+     * from a database persistence failure, so genuine conflicts are acknowledged
+     * while transient storage failures remain retryable.
+     */
+    private function has_conflicting_refund_id(
+        string $transaction_reference,
+        int $amount_minor,
+        string $environment,
+        string $event_reference,
+        string $paystack_refund_id
+    ): bool {
+        if ('' === $event_reference || '' === $paystack_refund_id) {
+            return false;
+        }
+        $stored = PaystackRefundStore::find_by_reference($event_reference, $environment);
+        if (!is_array($stored)) {
+            return false;
+        }
+        $stored_id = (string)($stored['paystack_refund_id'] ?? '');
+        return (string)($stored['transaction_reference'] ?? '') === $transaction_reference
+            && (int)($stored['amount_minor'] ?? 0) === $amount_minor
+            && '' !== $stored_id
+            && !hash_equals($stored_id, $paystack_refund_id);
+    }
+
     private function handle_refund_webhook_under_lock(string $event, array $data): array {
         $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
         if ('' === $transaction_reference) {
@@ -971,6 +997,24 @@ final class PaystackGateway extends AbstractPaymentGateway {
         // Prefer the explicit field when present, then accept Paystack's `reference`.
         $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? $data['reference'] ?? ''));
         $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
+
+        if ($this->has_conflicting_refund_id(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $event_reference,
+            $paystack_refund_id
+        )) {
+            wpss_log(
+                sprintf('Paystack refund event for transaction %s carried a refund ID that conflicts with the stored merchant reference. No local state was changed.', $transaction_reference),
+                'warning'
+            );
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund identifiers conflict with the stored attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
+            );
+        }
 
         if ('NGN' !== $currency || $amount_minor <= 0) {
             return array('success' => false, 'error' => __('Paystack refund webhook has an invalid currency or amount.', 'gabata-wpss-extensions'));
