@@ -46,7 +46,7 @@ jobs:
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         working-directory: source
         run: |
-          VERSION=$(php -r '$source = file_get_contents("gabata-wpss-extension.php"); if (!preg_match("/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m", $source, $matches)) { fwrite(STDERR, "Could not determine plugin version from header.\\n"); exit(1); } echo $matches[1];')
+          VERSION=$(php -r '$source = file_get_contents("gabata-wpss-extension.php"); if (!preg_match("/^\s*\* Version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m", $source, $matches)) { fwrite(STDERR, "Could not determine plugin version from header.\n"); exit(1); } echo $matches[1];')
           echo "PLUGIN_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Build installable plugin ZIP
         if: matrix.php-version == '8.1' && github.event_name == 'push'
@@ -87,10 +87,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p source
-          curl --fail --location --retry 3 \\
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \\
-            -H "Accept: application/vnd.github+json" \\
-            https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA} \\
+          curl --fail --location --retry 3 \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA} \
             -o source.tar.gz
           tar -xzf source.tar.gz --strip-components=1 -C source
       - name: Set up PHP with MySQLi
