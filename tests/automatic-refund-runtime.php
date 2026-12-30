@@ -525,5 +525,45 @@ namespace {
     runtime_assert(empty($third_partial['success']) && 'pending' === $third_partial['status'], 'A further partial refund should be accepted when both ledgers agree.');
     runtime_assert(3 === count($GLOBALS['http_requests']), 'Third partial refund should perform both transaction identity verifications and one create request.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, targeted WPSS order reconciliation, cumulative partial refunds, duplicate partial webhook delivery, and ledger parity guard.\n";
+    // Case 11: after a partial refund, the remaining balance can be fully refunded without exceeding the charge.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpss_recorded_refund_minor'] = 5000;
+    $full_transaction = '70000009';
+    $full_reference = 'gabata_99999999-9999-4999-8999-999999999999';
+    PaystackRefundStore::create(array(
+        'transaction_id' => $full_transaction, 'transaction_reference' => $full_reference,
+        'refund_reference' => 'gabata_refund_prior_000000000000000000000000000000',
+        'amount_minor' => 2000, 'environment' => 'test', 'wpss_order_id' => 248,
+    ));
+    PaystackRefundStore::update('gabata_refund_prior_000000000000000000000000000000', 'test', 'processed', '90031');
+    PaystackRefundStore::create(array(
+        'transaction_id' => $full_transaction, 'transaction_reference' => $full_reference,
+        'refund_reference' => 'gabata_refund_prior_111111111111111111111111111111',
+        'amount_minor' => 3000, 'environment' => 'test', 'wpss_order_id' => 248,
+    ));
+    PaystackRefundStore::update('gabata_refund_prior_111111111111111111111111111111', 'test', 'processed', '90032');
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000009, 'reference' => $full_reference, 'status' => 'reversed',
+            'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+        paystack_response(array(
+            'id' => 70000009, 'reference' => $full_reference, 'status' => 'reversed',
+            'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+        paystack_response(array(
+            'id' => 90033,
+            'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000009'), 0, 32),
+            'transaction_reference' => $full_reference,
+            'transaction' => array('id' => 70000009, 'reference' => $full_reference),
+            'amount' => 5000, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'pending',
+        )),
+    );
+    $remaining_full_refund = $gateway->process_refund($full_transaction, 50.0, 'Refund remaining balance');
+    runtime_assert(empty($remaining_full_refund['success']) && 'pending' === $remaining_full_refund['status'], 'Full refund of the remaining balance should be accepted but await Paystack processed status.');
+    runtime_assert(5000 === (int)$GLOBALS['wpdb']->rows[$remaining_full_refund['refund_id']]['amount_minor'], 'Remaining full refund must equal exactly the outstanding 5000 minor units.');
+    runtime_assert(10000 === PaystackRefundStore::processed_total_minor($full_transaction, 'test') + (int)$GLOBALS['wpdb']->rows[$remaining_full_refund['refund_id']]['amount_minor'], 'Cumulative refunds must not exceed the original transaction amount.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, targeted WPSS order reconciliation, cumulative partial refunds, duplicate partial webhook delivery, ledger parity guard, and final-balance refund handling.\n";
 }
