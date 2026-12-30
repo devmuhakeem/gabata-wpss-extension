@@ -14,7 +14,7 @@ namespace {
 
     function __($text, $domain = null) { return $text; }
     function get_option($key, $default = false) {
-        if ('wpss_paystack_settings' === $key) return array('enabled' => 1, 'test_mode' => 1, 'test_secret_key' => 'sk_test_runtime');
+        if ('wpss_paystack_settings' === $key) return array('enabled' => 1, 'test_mode' => 1, 'test_secret_key' => 'sk_test_runtime', 'test_webhook_signing_secret' => 'whsec_runtime_secret');
         return $default;
     }
     function current_time($type, $gmt = false) { return '2026-12-30 00:00:00'; }
@@ -257,6 +257,22 @@ namespace {
 
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
     $gateway = new PaystackGateway();
+    // Current Paystack signing-secret header and legacy API-secret header verification.
+    $signature_method = new \\ReflectionMethod($gateway, 'verify_webhook_signature');
+    $signature_method->setAccessible(true);
+    $signature_body = '{"event":"ping","data":{}}';
+    $signature_time = time();
+    $signature_secret = 'whsec_runtime_secret';
+    $signature_hex = hash_hmac('sha512', (string)$signature_time . '.' . $signature_body, $signature_secret);
+    $current_signature = 't=' . $signature_time . ',v1=whk_runtimekey:' . $signature_hex;
+    runtime_assert($signature_method->invoke($gateway, $signature_body, $current_signature, '') === true, 'Current timestamped Paystack-Signature must verify with the configured webhook signing secret.');
+    runtime_assert($signature_method->invoke($gateway, $signature_body . ' ', $current_signature, '') === false, 'Current signature must reject a modified raw request body.');
+    $stale_time = $signature_time - 301;
+    $stale_signature = 't=' . $stale_time . ',v1=whk_runtimekey:' . hash_hmac('sha512', (string)$stale_time . '.' . $signature_body, $signature_secret);
+    runtime_assert($signature_method->invoke($gateway, $signature_body, $stale_signature, '') === false, 'Current signature must reject timestamps outside the 300-second tolerance.');
+    $legacy_signature = hash_hmac('sha512', $signature_body, 'sk_test_runtime');
+    runtime_assert($signature_method->invoke($gateway, $signature_body, '', $legacy_signature) === true, 'Legacy X-Paystack-Signature must remain compatible with the selected API secret key.');
+    runtime_assert($signature_method->invoke($gateway, $signature_body, 't=invalid,v1=bad', $legacy_signature) === false, 'An invalid current signature must not downgrade to a valid legacy signature.');
     $method = new \ReflectionMethod($gateway, 'settle_or_refund');
     $method->setAccessible(true);
 
