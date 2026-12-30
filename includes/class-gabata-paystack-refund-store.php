@@ -69,13 +69,16 @@ final class PaystackRefundStore {
         $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
     }
 
-    public static function find_by_reference(string $refund_reference, string $environment): ?array {
+    public static function find_by_reference(string $refund_reference, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
             $refund_reference, $environment
         ), ARRAY_A);
+        if (!empty($wpdb->last_error)) {
+            return false;
+        }
         return is_array($row) ? $row : null;
     }
 
