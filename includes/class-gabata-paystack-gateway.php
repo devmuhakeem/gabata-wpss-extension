@@ -274,7 +274,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 return array(
                     'success' => false,
                     'status' => 'reconciliation-pending',
-                    'error' => __('Paystack's processed-refund total and WP Sell Services' recorded-refund total do not match. No new refund will be submitted until the records are reconciled.', 'gabata-wpss-extensions'),
+                    'error' => __('The Paystack processed-refund total and the WP Sell Services recorded-refund total do not match. No new refund will be submitted until the records are reconciled.', 'gabata-wpss-extensions'),
                 );
             }
 
