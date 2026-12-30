@@ -235,6 +235,8 @@ namespace {
         "An automatic refund attempt already exists",
         "return \$refund_completed;",
         "\$refund_completed = 'processed' === \$status",
+        "array('pending', 'processing', 'needs-attention'), true)",
+        "The automatic refund is tracked by GABATA but is not yet complete",
         "wpss_unsettled_' . md5(self::ID . '|' . (string)\$transaction['id'])",
         "WPSS settlement is blocked"
     ) as $required) {
