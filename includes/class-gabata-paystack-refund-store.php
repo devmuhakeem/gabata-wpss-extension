@@ -135,6 +135,7 @@ final class PaystackRefundStore {
                 'transaction_reference' => (string)$data['transaction_reference'],
                 'refund_reference' => (string)$data['refund_reference'],
                 'paystack_refund_id' => '',
+                'wpss_order_id' => max(0, (int)($data['wpss_order_id'] ?? 0)),
                 'amount_minor' => (int)$data['amount_minor'],
                 'currency' => 'NGN',
                 'environment' => (string)$data['environment'],
@@ -142,7 +143,7 @@ final class PaystackRefundStore {
                 'created_at' => $now,
                 'updated_at' => $now,
             ),
-            array('%s','%s','%s','%s','%d','%s','%s','%s','%s','%s')
+            array('%s','%s','%s','%s','%d','%d','%s','%s','%s','%s','%s')
         );
         return 1 === $result;
     }
