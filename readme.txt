@@ -59,4 +59,5 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 == v0.2.9 release hardening ==
 * Align release metadata and installable ZIP naming with the plugin header version.
 * Make CI derive the artifact name from the plugin version to prevent stale, hard-coded package labels.
+* Protect processed refunds from delayed failed webhook events while allowing a later processed event to resolve an earlier failed state.
 * Update the staging verification record and release checklist after the completed v0.2.8 refund lifecycle tests.
