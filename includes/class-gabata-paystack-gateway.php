@@ -345,7 +345,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                     'amount_minor' => (int)($found['amount'] ?? 0),
                     'currency' => strtoupper((string)($found['currency'] ?? '')),
                     'refund_reference' => (string)($found['reference'] ?? ''),
-                    'transaction_reference' => (string)($found['transaction_reference'] ?? ''),
+                    'transaction_reference' => (string)($found['transaction_reference'] ?? ($found['transaction']['reference'] ?? '')),
                     'domain' => strtolower((string)($found['domain'] ?? '')),
                     'message' => __('Existing Paystack refund recovered by its unique reference.', 'gabata-wpss-extensions'),
                 );
@@ -518,7 +518,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'amount_minor' => (int)($refund['amount'] ?? 0),
             'currency' => strtoupper((string)($refund['currency'] ?? '')),
             'paystack_refund_id' => (string)($refund['id'] ?? ''),
-            'transaction_reference' => (string)($refund['transaction_reference'] ?? ''),
+            'transaction_reference' => (string)($refund['transaction_reference'] ?? ($refund['transaction']['reference'] ?? '')),
             'domain' => strtolower((string)($refund['domain'] ?? '')),
         );
     }
