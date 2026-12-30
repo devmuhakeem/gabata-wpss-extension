@@ -337,6 +337,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
             }
 
             $active = PaystackRefundStore::find_active($transaction_id, $environment);
+            if (false === $active) {
+                return array(
+                    'success' => false,
+                    'status' => 'reconciliation-pending',
+                    'error' => __('GABATA could not reliably check for an existing refund attempt. No new Paystack refund was submitted; restore database access before retrying.', 'gabata-wpss-extensions'),
+                );
+            }
             if ($active) {
                 $status = (string)$active['status'];
                 $message = 'needs-attention' === $status
@@ -920,11 +927,27 @@ final class PaystackGateway extends AbstractPaymentGateway {
             $event_reference,
             $paystack_refund_id
         );
+        if (false === $attempt) {
+            wpss_log(sprintf('Paystack refund webhook lookup failed for transaction %s; returning a retryable response.', $transaction_reference), 'error');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('GABATA could not read its refund records. Retry this webhook; no local refund state was changed.', 'gabata-wpss-extensions'),
+            );
+        }
         if (!is_array($attempt) && '' !== $event_reference) {
             // An explicit merchant reference may identify the lock owner even
             // when another supplied identifier conflicts. The locked handler
             // still performs the full strict match and will reject the event.
             $attempt = PaystackRefundStore::find_by_reference($event_reference, $environment);
+            if (false === $attempt) {
+                wpss_log(sprintf('Paystack refund reference lookup failed for transaction %s; returning a retryable response.', $transaction_reference), 'error');
+                return array(
+                    'success' => false,
+                    'retryable' => true,
+                    'error' => __('GABATA could not read the referenced refund record. Retry this webhook; no local refund state was changed.', 'gabata-wpss-extensions'),
+                );
+            }
         }
         if (!is_array($attempt)) {
             // Do not let an event arriving before its local attempt is visible
