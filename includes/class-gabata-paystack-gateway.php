@@ -346,6 +346,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
                     'currency' => strtoupper((string)($found['currency'] ?? '')),
                     'refund_reference' => (string)($found['reference'] ?? ''),
                     'transaction_reference' => (string)($found['transaction_reference'] ?? ($found['transaction']['reference'] ?? '')),
+                    'transaction_id' => is_array($found['transaction'] ?? null)
+                        ? (string)($found['transaction']['id'] ?? '')
+                        : (string)($found['transaction'] ?? ''),
                     'domain' => strtolower((string)($found['domain'] ?? '')),
                     'message' => __('Existing Paystack refund recovered by its unique reference.', 'gabata-wpss-extensions'),
                 );
@@ -357,8 +360,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 ? (int)$refund_result['amount_minor']
                 : (int)round((float)($refund_result['amount'] ?? 0) * 100);
             $expected_domain = 'test' === $environment ? 'test' : 'live';
+            $returned_transaction_reference = (string)($refund_result['transaction_reference'] ?? '');
+            $returned_transaction_id = (string)($refund_result['transaction_id'] ?? '');
+            $transaction_matches = '' !== $returned_transaction_reference
+                ? hash_equals((string)$original['reference'], $returned_transaction_reference)
+                : ('' !== $returned_transaction_id && hash_equals((string)$original['id'], $returned_transaction_id));
             if ((string)($refund_result['refund_reference'] ?? '') !== $refund_reference
-                || (string)($refund_result['transaction_reference'] ?? '') !== (string)$original['reference']
+                || !$transaction_matches
                 || $returned_amount_minor !== $refund_minor
                 || 'NGN' !== strtoupper((string)($refund_result['currency'] ?? ''))
                 || empty($refund_result['paystack_refund_id'])
@@ -519,6 +527,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'currency' => strtoupper((string)($refund['currency'] ?? '')),
             'paystack_refund_id' => (string)($refund['id'] ?? ''),
             'transaction_reference' => (string)($refund['transaction_reference'] ?? ($refund['transaction']['reference'] ?? '')),
+            'transaction_id' => is_array($refund['transaction'] ?? null)
+                ? (string)($refund['transaction']['id'] ?? '')
+                : (string)($refund['transaction'] ?? ''),
             'domain' => strtolower((string)($refund['domain'] ?? '')),
         );
     }
