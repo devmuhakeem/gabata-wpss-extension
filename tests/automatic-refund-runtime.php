@@ -523,7 +523,7 @@ namespace {
     );
     $third_partial = $gateway->process_refund($multi_transaction, 10.0, 'Third partial refund');
     runtime_assert(empty($third_partial['success']) && 'pending' === $third_partial['status'], 'A further partial refund should be accepted when both ledgers agree.');
-    runtime_assert(2 === count($GLOBALS['http_requests']), 'Third partial refund should perform one verification and one create request.');
+    runtime_assert(3 === count($GLOBALS['http_requests']), 'Third partial refund should perform both transaction identity verifications and one create request.');
 
     echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, processed-webhook reconciliation, pre-POST transaction identity validation, strict refund webhook identifier matching, targeted WPSS order reconciliation, cumulative partial refunds, duplicate partial webhook delivery, and ledger parity guard.\n";
 }
