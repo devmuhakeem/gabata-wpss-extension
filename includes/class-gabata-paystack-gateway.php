@@ -451,12 +451,36 @@ final class PaystackGateway extends AbstractPaymentGateway {
             if (!in_array($status, array('pending', 'processing', 'needs-attention', 'failed', 'processed'), true)) {
                 return array('success' => false, 'status' => 'initiating', 'refund_id' => $refund_reference, 'error' => __('Paystack returned an unrecognized refund status. The attempt remains locked for administrator review.', 'gabata-wpss-extensions'));
             }
+            // A webhook may have persisted a newer terminal state while the
+            // create-refund request was in flight. Re-read the database rather
+            // than trusting the older API response or a zero-row UPDATE result.
             PaystackRefundStore::update(
                 $refund_reference,
                 $environment,
                 $status,
                 (string)($refund_result['paystack_refund_id'] ?? '')
             );
+            $persisted_refund = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+            if (!is_array($persisted_refund)) {
+                return array(
+                    'success' => false,
+                    'status' => 'initiating',
+                    'refund_id' => $refund_reference,
+                    'error' => __('Paystack returned a refund status, but GABATA could not confirm the stored attempt. The attempt remains held for administrator review.', 'gabata-wpss-extensions'),
+                );
+            }
+            $persisted_status = (string)($persisted_refund['status'] ?? '');
+            if ('processed' === $persisted_status) {
+                $status = 'processed';
+                $refund_result['amount'] = (float)((int)$persisted_refund['amount_minor']) / 100;
+            } elseif ($persisted_status !== $status) {
+                return array(
+                    'success' => false,
+                    'status' => $persisted_status,
+                    'refund_id' => $refund_reference,
+                    'error' => __('The refund status changed while the request was completing. GABATA is preserving the newer stored status; review the refund before taking further action.', 'gabata-wpss-extensions'),
+                );
+            }
 
             if ('processed' === $status) {
                 return array(
