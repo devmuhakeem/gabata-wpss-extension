@@ -67,6 +67,9 @@ namespace {
             $ref = $m[1];
             if (!isset($this->rows[$ref])) return null;
             if (preg_match("/environment = '([^']+)'/", $query, $e) && $this->rows[$ref]['environment'] !== $e[1]) return null;
+            if (preg_match("/transaction_reference = '([^']+)'/", $query, $t) && $this->rows[$ref]['transaction_reference'] !== $t[1]) return null;
+            if (preg_match('/amount_minor = ([0-9]+)/', $query, $a) && (int)$this->rows[$ref]['amount_minor'] !== (int)$a[1]) return null;
+            if (preg_match("/paystack_refund_id = '([^']+)'/", $query, $p) && $this->rows[$ref]['paystack_refund_id'] !== $p[1]) return null;
             return $this->rows[$ref];
         }
         public function query($query) {
@@ -181,5 +184,84 @@ namespace {
     runtime_assert($request_count === count($GLOBALS['http_requests']), 'Replay must not send another Paystack request.');
     runtime_assert($settle_calls === CheckoutIntentService::$settle_calls, 'Replay must not retry settlement while initiating attempt exists.');
 
-    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, and unresolved replay protection.\n";
+    // Case 4: processing events update local state but never reconcile into WPSS.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['http_queue'] = array();
+    $GLOBALS['actions'] = array();
+    $GLOBALS['transients'] = array();
+    $pending_reference = 'gabata_unsettled_' . substr(hash('sha256', 'paystack|70000002'), 0, 32);
+    $pending_transaction_reference = 'gabata_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000002',
+        'transaction_reference' => $pending_transaction_reference,
+        'refund_reference' => $pending_reference,
+        'amount_minor' => 5000,
+        'environment' => 'test',
+    )), 'Could not seed pending automatic refund for webhook test.');
+    PaystackRefundStore::update($pending_reference, 'test', 'pending', '90003');
+    $pending_event = $gateway->handle_webhook(array(
+        'event' => 'refund.processing',
+        'data' => array(
+            'id' => 90003,
+            'reference' => $pending_reference,
+            'transaction_reference' => $pending_transaction_reference,
+            'amount' => 5000,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processing',
+        ),
+    ));
+    runtime_assert(!empty($pending_event['success']), 'Processing refund webhook should be accepted.');
+    runtime_assert('processing' === $GLOBALS['wpdb']->rows[$pending_reference]['status'], 'Processing webhook status was not persisted.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'Processing webhook must not reconcile a refund into WPSS.');
+    runtime_assert(0 === count($GLOBALS['http_requests']), 'Processing webhook must not verify or settle the original transaction.');
+
+    // Case 5: only a verified processed event reconciles the automatic refund into WPSS.
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['http_requests'] = array();
+    $GLOBALS['actions'] = array();
+    $GLOBALS['transients'] = array();
+    $processed_reference = 'gabata_unsettled_' . substr(hash('sha256', 'paystack|70000003'), 0, 32);
+    $processed_transaction_reference = 'gabata_cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    runtime_assert(PaystackRefundStore::create(array(
+        'transaction_id' => '70000003',
+        'transaction_reference' => $processed_transaction_reference,
+        'refund_reference' => $processed_reference,
+        'amount_minor' => 5000,
+        'environment' => 'test',
+    )), 'Could not seed processed automatic refund for webhook test.');
+    PaystackRefundStore::update($processed_reference, 'test', 'pending', '90004');
+    $GLOBALS['http_queue'] = array(
+        paystack_response(array(
+            'id' => 70000003,
+            'reference' => $processed_transaction_reference,
+            'status' => 'reversed',
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'amount' => 5000,
+        )),
+    );
+    $processed_event = $gateway->handle_webhook(array(
+        'event' => 'refund.processed',
+        'data' => array(
+            'id' => 90004,
+            'reference' => $processed_reference,
+            'transaction_reference' => $processed_transaction_reference,
+            'amount' => 5000,
+            'currency' => 'NGN',
+            'domain' => 'test',
+            'status' => 'processed',
+        ),
+    ));
+    runtime_assert(!empty($processed_event['success']), 'Verified processed refund webhook should reconcile successfully.');
+    runtime_assert('processed' === $GLOBALS['wpdb']->rows[$processed_reference]['status'], 'Processed webhook did not persist the terminal refund status.');
+    runtime_assert(1 === count($GLOBALS['actions']), 'Processed automatic refund should emit exactly one WPSS reconciliation action.');
+    runtime_assert('wpss_gateway_refund_received' === $GLOBALS['actions'][0][0], 'Processed refund emitted the wrong WPSS action.');
+    runtime_assert('70000003' === $GLOBALS['actions'][0][1][1], 'WPSS reconciliation action used the wrong Paystack transaction ID.');
+    runtime_assert($processed_reference === $GLOBALS['actions'][0][1][3]['refund_id'], 'WPSS reconciliation action used the wrong refund identifier.');
+    runtime_assert(isset($GLOBALS['transients']['wpss_unsettled_' . md5('paystack|70000003')]), 'Processed automatic refund did not set the WPSS unsettled-refund guard.');
+    runtime_assert(1 === count($GLOBALS['http_requests']), 'Processed refund must verify the original transaction exactly once.');
+
+    echo "PASS: automatic refund persistence, duplicate notification guard, uncertain POST recovery, unresolved replay protection, pending-webhook isolation, and processed-webhook reconciliation.\n";
 }
