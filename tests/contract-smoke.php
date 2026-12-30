@@ -233,7 +233,7 @@ namespace {
         "return \$refund_completed;",
         "\$refund_completed = 'processed' === \$status",
         "wpss_unsettled_' . md5(self::ID . '|' . (string)\$transaction['id'])",
-        "GABATA settlement is blocked"
+        "WPSS settlement is blocked"
     ) as $required) {
         if (strpos($gateway_source, $required) === false) {
             throw new \\RuntimeException('Automatic unsettled-refund persistence or completion guard is missing: ' . $required);
