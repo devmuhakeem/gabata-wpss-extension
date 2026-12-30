@@ -789,6 +789,55 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /**
+     * Return the current environment's Nigerian banks for an administrator dropdown.
+     * Results are cached briefly; account details are never part of this request.
+     */
+    public function get_nigerian_banks() {
+        $environment = $this->is_test_mode() ? 'test' : 'live';
+        $cache_key = 'gabata_paystack_ng_banks_' . $environment;
+        $cached = get_transient($cache_key);
+        if (is_array($cached)) return $cached;
+
+        $banks = array();
+        $page = 1;
+        $reported_pages = 1;
+        $max_pages = 20;
+        do {
+            $endpoint = 'bank?country=nigeria&use_cursor=false&perPage=100&page=' . $page;
+            $response = $this->api_request($endpoint, array(), 'GET');
+            if (is_wp_error($response)) {
+                return new WP_Error('paystack_bank_list_unavailable', sprintf(
+                    __('Could not load Paystack Nigerian banks: %s', 'gabata-wpss-extensions'),
+                    $response->get_error_message()
+                ));
+            }
+            if (!isset($response['data']) || !is_array($response['data'])) {
+                return new WP_Error('paystack_bank_list_invalid', __('Paystack returned an invalid Nigerian bank list.', 'gabata-wpss-extensions'));
+            }
+            foreach ($response['data'] as $bank) {
+                if (!is_array($bank) || !isset($bank['id'], $bank['name'])) continue;
+                $id = (string)$bank['id'];
+                $name = sanitize_text_field((string)$bank['name']);
+                if (ctype_digit($id) && '' !== $name) $banks[$id] = array('id' => $id, 'name' => $name);
+            }
+            $meta = $response['meta'] ?? array();
+            $reported_pages = is_array($meta) ? max(1, (int)($meta['pageCount'] ?? 1)) : 1;
+            if ($reported_pages > $max_pages) {
+                return new WP_Error('paystack_bank_list_incomplete', __('Paystack returned more Nigerian bank-list pages than GABATA safely loads. No bank options were offered.', 'gabata-wpss-extensions'));
+            }
+            $page++;
+        } while ($page <= $reported_pages);
+
+        if (empty($banks)) return new WP_Error('paystack_bank_list_empty', __('Paystack returned no usable Nigerian bank options.', 'gabata-wpss-extensions'));
+        uasort($banks, static function (array $left, array $right): int {
+            return strcasecmp($left['name'], $right['name']);
+        });
+        $banks = array_values($banks);
+        set_transient($cache_key, $banks, 6 * HOUR_IN_SECONDS);
+        return $banks;
+    }
+
+    /**
      * Confirm that the supplied numeric ID belongs to a Nigerian bank in Paystack.
      * The bank-list response is read-only; no customer account details are sent.
      */
