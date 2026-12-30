@@ -260,7 +260,7 @@ namespace {
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
     $gateway = new PaystackGateway();
     // Current Paystack signing-secret header and legacy API-secret header verification.
-    $signature_method = new \\ReflectionMethod($gateway, 'verify_webhook_signature');
+    $signature_method = new ReflectionMethod($gateway, 'verify_webhook_signature');
     $signature_method->setAccessible(true);
     $signature_body = '{"event":"ping","data":{}}';
     $signature_time = time();
