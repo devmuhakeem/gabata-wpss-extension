@@ -780,7 +780,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
     public function handle_return(): void {
         if (empty($_GET['wpss_paystack_return'])) return;
-        $reference = sanitize_text_field(wp_unslash($_GET['wpss_paystack_return']));
+        $raw_reference = $_GET['wpss_paystack_return'];
+        if (!is_string($raw_reference)) {
+            wp_safe_redirect(home_url('/'));
+            exit;
+        }
+        $reference = sanitize_text_field(wp_unslash($raw_reference));
         $verified = $this->process_payment($reference);
         if (!empty($verified['success'])) {
             // A return URL is customer-facing, not a signed settlement webhook.
@@ -807,7 +812,11 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     public function rest_confirm_payment(array $params) {
-        $verified = $this->process_payment(sanitize_text_field((string)($params['payment_id'] ?? '')));
+        $raw_payment_id = $params['payment_id'] ?? '';
+        if (!is_string($raw_payment_id)) {
+            return new WP_Error('paystack_invalid_payment_reference', __('Invalid Paystack payment reference.', 'gabata-wpss-extensions'), array('status' => 400));
+        }
+        $verified = $this->process_payment(sanitize_text_field($raw_payment_id));
         if (empty($verified['success'])) return new WP_Error('paystack_verification_failed', $verified['error'] ?? __('Could not verify Paystack payment.', 'gabata-wpss-extensions'), array('status' => 400));
         $meta = (array)$verified['metadata'];
         if ((int)($meta['customer_id'] ?? 0) !== get_current_user_id()) return new WP_Error('paystack_payment_not_yours', __('This payment does not belong to the current customer.', 'gabata-wpss-extensions'), array('status' => 403));
@@ -830,7 +839,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
     /** Start hosted checkout from the standard WPSS website checkout form. */
     public function ajax_process_payment(): void {
-        $nonce = sanitize_text_field(wp_unslash($_POST['nonce'] ?? ''));
+        $raw_nonce = $_POST['nonce'] ?? '';
+        $nonce = is_string($raw_nonce) ? sanitize_text_field(wp_unslash($raw_nonce)) : '';
         if (!wp_verify_nonce($nonce, 'wpss_paystack_payment') && !wp_verify_nonce($nonce, 'wpss_checkout')) {
             wp_send_json_error(array('message' => __('Security check failed.', 'gabata-wpss-extensions')));
         }
