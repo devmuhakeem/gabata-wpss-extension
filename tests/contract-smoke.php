@@ -121,7 +121,7 @@ namespace {
     $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
     foreach (array('is_string($raw_reference)', 'is_string($raw_account_number)', 'is_string($raw_bank_id)') as $required) {
         if (strpos($admin_source, $required) === false) {
-            throw new \\RuntimeException('Refund admin handler must reject malformed array inputs safely.');
+            throw new \RuntimeException('Refund admin handler must reject malformed array inputs safely.');
         }
     }
     if (strpos($admin_source, 'GROUP_CONCAT(DISTINCT o.id ORDER BY o.id SEPARATOR') === false
