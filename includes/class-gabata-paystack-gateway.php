@@ -295,6 +295,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 return array('success' => false, 'error' => $verified->get_error_message());
             }
             $original = $verified['data'] ?? array();
+            if (!is_array($original)) {
+                return array('success' => false, 'error' => __('Paystack returned an invalid original transaction record. No refund was submitted.', 'gabata-wpss-extensions'));
+            }
             $expected_domain = 'test' === $environment ? 'test' : 'live';
             $original_id = (string)($original['id'] ?? '');
             $original_reference = (string)($original['reference'] ?? '');
