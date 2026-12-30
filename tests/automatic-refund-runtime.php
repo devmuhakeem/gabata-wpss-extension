@@ -878,7 +878,7 @@ namespace {
     runtime_assert(0 === count($GLOBALS['actions']), 'WPSS order lookup error must not emit the WPSS action.');
 
     // Case 21: failed local persistence for a non-terminal refund event must request retry.
-    \\WPSellServices\\Services\\OrderService::reset();
+    \WPSellServices\Services\OrderService::reset();
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
     $GLOBALS['actions'] = array();
     $persistence_ref = 'gabata_refund_status_persistence_retry_000000000000000000';
