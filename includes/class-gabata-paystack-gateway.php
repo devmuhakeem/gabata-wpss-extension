@@ -666,9 +666,29 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 );
 
                 if (empty($refund_result['success'])) {
-                    // The outcome may be unknown. Keep the durable initiating
-                    // record and never blindly submit another POST on a replay.
-                    return false;
+                    // A timeout can occur after Paystack accepted the POST.
+                    // Look up the same deterministic merchant reference; never
+                    // submit a second create-refund request.
+                    $lookup = $this->fetch_refund_by_reference($refund_reference);
+                    if (is_array($lookup)) {
+                        $lookup_transaction = $lookup['transaction'] ?? array();
+                        $refund_result = array(
+                            'success' => true,
+                            'refund_reference' => (string)($lookup['reference'] ?? ''),
+                            'transaction_reference' => (string)($lookup['transaction_reference'] ?? (is_array($lookup_transaction) ? ($lookup_transaction['reference'] ?? '') : '')),
+                            'amount_minor' => (int)($lookup['amount'] ?? 0),
+                            'currency' => strtoupper((string)($lookup['currency'] ?? '')),
+                            'domain' => strtolower((string)($lookup['domain'] ?? '')),
+                            'paystack_refund_id' => (string)($lookup['id'] ?? ''),
+                            'status' => strtolower((string)($lookup['status'] ?? '')),
+                            'message' => __('Recovered the existing Paystack refund by its original reference after an uncertain create response.', 'gabata-wpss-extensions'),
+                        );
+                    } else {
+                        // Null means no matching refund was found; WP_Error means
+                        // Paystack could not be checked. Both remain unresolved.
+                        // A later replay sees the durable record and will not POST.
+                        return false;
+                    }
                 }
 
                 $response_reference = (string)($refund_result['refund_reference'] ?? '');
