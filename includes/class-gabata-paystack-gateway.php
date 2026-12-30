@@ -908,6 +908,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
             $event_reference,
             $paystack_refund_id
         );
+        if (!is_array($attempt) && '' !== $event_reference) {
+            // An explicit merchant reference may identify the lock owner even
+            // when another supplied identifier conflicts. The locked handler
+            // still performs the full strict match and will reject the event.
+            $attempt = PaystackRefundStore::find_by_reference($event_reference, $environment);
+        }
         if (!is_array($attempt)) {
             // Do not let an event arriving before its local attempt is visible
             // mutate a record that may be created concurrently after this lookup.
