@@ -1,4 +1,9 @@
-## 0.2.6
+## 0.2.7
+- Fix Nigerian bank ID validation to request up to 100 banks per page and inspect all pages reported by Paystack, rather than checking only the default first 50.
+- Fail closed with a distinct notice if the bank list is incomplete or cannot be retrieved; no refund retry is sent in those cases.
+- Extend smoke checks for paginated bank-list validation.
+
+## 0.2.7
 - Validate the submitted bank ID against Paystack's Nigerian bank list before sending customer details to the retry endpoint.
 - Preserve Paystack's safe API rejection message and HTTP status when a retry is rejected and the existing refund remains in needs-attention.
 - Verify the locally persisted refund status after the retry response; report uncertain persistence instead of implying success.
