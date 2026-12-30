@@ -19,6 +19,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
     private const OPTION = 'wpss_paystack_settings';
     private const API = 'https://api.paystack.co/';
     private array $settings;
+    private int $pending_refund_order_id = 0;
 
     public function __construct() {
         $value = get_option(self::OPTION, array());
@@ -35,6 +36,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
     public function init(): void {
         PaystackRefundStore::maybe_install();
         add_action('admin_init', array($this, 'register_settings'));
+        add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
+        add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
         add_action('wpss_gateway_settings_paystack', array($this, 'render_settings_fields'));
         add_action('wpss_payment_callback_paystack', array($this, 'handle_webhook_callback'));
         add_action('template_redirect', array($this, 'handle_return'), 1);
@@ -259,6 +262,47 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /**
+     * Capture the WPSS order before its gateway refund call.
+     * The filter is observational only and never short-circuits WPSS.
+     *
+     * @param mixed $handled Existing refund short-circuit result.
+     * @param mixed $order   WPSS order object.
+     * @return mixed Unchanged short-circuit result.
+     */
+    public function capture_refund_order_context($handled, $order, $amount = null, $is_partial = false) {
+        if (is_object($order)
+            && 'paystack' === (string)($order->payment_method ?? '')
+            && (int)($order->id ?? 0) > 0
+            && '' !== (string)($order->transaction_id ?? '')) {
+            $this->pending_refund_order_id = (int)$order->id;
+        }
+        return $handled;
+    }
+
+    /**
+     * Bind the attempt to the originating WPSS order once the gateway call returns.
+     * This also clears request-local context if another extension short-circuited.
+     */
+    public function record_wpss_refund_order($order_id, $refund_result, $order): void {
+        $this->pending_refund_order_id = 0;
+        if (!is_array($refund_result) || !is_object($order)
+            || 'paystack' !== (string)($order->payment_method ?? '')
+            || (int)($order_id ?? 0) <= 0) {
+            return;
+        }
+        $refund_reference = (string)($refund_result['refund_id'] ?? $refund_result['refund_reference'] ?? '');
+        if ('' === $refund_reference) {
+            return;
+        }
+        PaystackRefundStore::bind_wpss_order(
+            $refund_reference,
+            $this->is_test_mode() ? 'test' : 'live',
+            (string)($order->transaction_id ?? ''),
+            (int)$order_id
+        );
+    }
+
+    /**
      * Initiate a full or partial Paystack refund.
      *
      * Paystack queues refunds asynchronously. A successful API response means
@@ -266,6 +310,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
      */
     public function process_refund(string $transaction_id, ?float $amount = null, string $reason = ''): array {
         $environment = $this->is_test_mode() ? 'test' : 'live';
+        $wpss_order_id = $this->pending_refund_order_id;
+        $this->pending_refund_order_id = 0;
         if (!PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
             return array('success' => false, 'error' => __('Another refund request for this Paystack transaction is already being processed. Please wait for its webhook confirmation.', 'gabata-wpss-extensions'));
         }
@@ -332,6 +378,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 'transaction_id' => $transaction_id,
                 'transaction_reference' => (string)$original['reference'],
                 'refund_reference' => $refund_reference,
+                'wpss_order_id' => $wpss_order_id,
                 'amount_minor' => $refund_minor,
                 'environment' => $environment,
             ))) {
@@ -908,7 +955,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
             array(
                 'refund_id' => $refund_id,
                 'currency' => 'NGN',
-            )
+            ) + ((int)($stored['wpss_order_id'] ?? 0) > 0
+                ? array('order_id' => (int)$stored['wpss_order_id'])
+                : array())
         );
 
         return array('success' => true, 'message' => __('Processed Paystack refund reconciled with WP Sell Services.', 'gabata-wpss-extensions'));
