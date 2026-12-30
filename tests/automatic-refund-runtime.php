@@ -510,6 +510,10 @@ namespace {
             'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
         )),
         paystack_response(array(
+            'id' => 70000008, 'reference' => $multi_reference, 'status' => 'reversed',
+            'currency' => 'NGN', 'domain' => 'test', 'amount' => 10000,
+        )),
+        paystack_response(array(
             'id' => 90023,
             'reference' => 'gabata_refund_' . substr(hash('sha256', wp_generate_uuid4() . '|70000008'), 0, 32),
             'transaction_reference' => $multi_reference,
