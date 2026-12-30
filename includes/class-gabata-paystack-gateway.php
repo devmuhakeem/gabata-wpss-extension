@@ -50,6 +50,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'test_mode' => array('type' => 'checkbox', 'label' => __('Test mode', 'gabata-wpss-extensions'), 'description' => __('Use Paystack test credentials.', 'gabata-wpss-extensions')),
             'test_secret_key' => array('type' => 'password', 'label' => __('Test secret key', 'gabata-wpss-extensions'), 'description' => __('Paystack test secret key.', 'gabata-wpss-extensions')),
             'live_secret_key' => array('type' => 'password', 'label' => __('Live secret key', 'gabata-wpss-extensions'), 'description' => __('Paystack live secret key.', 'gabata-wpss-extensions')),
+            'test_webhook_signing_secret' => array('type' => 'password', 'label' => __('Test webhook signing secret', 'gabata-wpss-extensions'), 'description' => __('Paystack test webhook signing secret (whsec_...). Used to verify the Paystack-Signature header. Leave blank while using the legacy X-Paystack-Signature header.', 'gabata-wpss-extensions')),
+            'live_webhook_signing_secret' => array('type' => 'password', 'label' => __('Live webhook signing secret', 'gabata-wpss-extensions'), 'description' => __('Paystack live webhook signing secret (whsec_...). Used to verify the Paystack-Signature header. Leave blank while using the legacy X-Paystack-Signature header.', 'gabata-wpss-extensions')),
         );
     }
 
@@ -69,7 +71,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'enabled' => empty($input['enabled']) ? 0 : 1,
             'test_mode' => empty($input['test_mode']) ? 0 : 1,
         );
-        foreach (array('test_secret_key', 'live_secret_key') as $key) {
+        foreach (array('test_secret_key', 'live_secret_key', 'test_webhook_signing_secret', 'live_webhook_signing_secret') as $key) {
             $candidate = trim((string)($input[$key] ?? ''));
             $out[$key] = '' !== $candidate ? sanitize_text_field(wp_unslash($candidate)) : (string)($old[$key] ?? '');
         }
@@ -86,7 +88,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 echo '<input type="checkbox" id="wpss-paystack-' . esc_attr($key) . '" name="' . esc_attr($name) . '" value="1" ' . checked(!empty($value), true, false) . '>';
             } else {
                 echo '<input class="regular-text" type="password" autocomplete="new-password" id="wpss-paystack-' . esc_attr($key) . '" name="' . esc_attr($name) . '" value="">';
-                if (!empty($value)) echo '<p class="description">' . esc_html__('A key is saved. Leave blank to keep it.', 'gabata-wpss-extensions') . '</p>';
+                if (!empty($value)) echo '<p class="description">' . esc_html__('A secret is saved. Leave blank to keep it.', 'gabata-wpss-extensions') . '</p>';
             }
             echo '<p class="description">' . esc_html($field['description']) . '</p></td></tr>';
         }
@@ -1163,9 +1165,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
     public function handle_webhook_callback(): void {
         $raw = file_get_contents('php://input');
-        $signature = (string)($_SERVER['HTTP_PAYSTACK_SIGNATURE'] ?? $_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
-        $secret = $this->secret_key();
-        if ('' === $secret || '' === $signature || !is_string($raw) || !hash_equals(hash_hmac('sha512', $raw, $secret), $signature)) {
+        $paystack_signature = (string)($_SERVER['HTTP_PAYSTACK_SIGNATURE'] ?? '');
+        $legacy_signature = (string)($_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
+        if (!is_string($raw) || !$this->verify_webhook_signature($raw, $paystack_signature, $legacy_signature)) {
             status_header(401); exit;
         }
         $payload = json_decode($raw, true);
@@ -1261,6 +1263,71 @@ final class PaystackGateway extends AbstractPaymentGateway {
     private function secret_key(): string {
         $field = $this->is_test_mode() ? 'test_secret_key' : 'live_secret_key';
         return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    private function webhook_signing_secret(): string {
+        $field = $this->is_test_mode() ? 'test_webhook_signing_secret' : 'live_webhook_signing_secret';
+        return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    /**
+     * Verify Paystack's current timestamped signing-secret header, or its
+     * legacy raw-body signature while the signing-secret migration is pending.
+     * A present but invalid current header never falls back to the legacy one.
+     */
+    private function verify_webhook_signature(string $raw, string $paystack_signature, string $legacy_signature): bool {
+        if ('' !== trim($paystack_signature)) {
+            $secret = $this->webhook_signing_secret();
+            if ('' === $secret) {
+                return false;
+            }
+
+            $timestamp = null;
+            $signatures = array();
+            foreach (explode(',', $paystack_signature) as $part) {
+                $separator = strpos($part, '=');
+                if (false === $separator) {
+                    continue;
+                }
+                $key = trim(substr($part, 0, $separator));
+                $value = trim(substr($part, $separator + 1));
+                if ('t' === $key) {
+                    if (null !== $timestamp || !ctype_digit($value)) {
+                        return false;
+                    }
+                    $timestamp = (int)$value;
+                } elseif ('v1' === $key) {
+                    $colon = strpos($value, ':');
+                    if (false === $colon) {
+                        continue;
+                    }
+                    $key_id = substr($value, 0, $colon);
+                    $signature = substr($value, $colon + 1);
+                    if (preg_match('/^whk_[A-Za-z0-9_-]+$/', $key_id)
+                        && preg_match('/^[a-f0-9]{128}$/i', $signature)) {
+                        $signatures[] = strtolower($signature);
+                    }
+                }
+            }
+
+            if (null === $timestamp || abs(time() - $timestamp) > 300 || empty($signatures)) {
+                return false;
+            }
+
+            $expected = hash_hmac('sha512', (string)$timestamp . '.' . $raw, $secret);
+            foreach ($signatures as $signature) {
+                if (hash_equals($expected, $signature)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        $secret = $this->secret_key();
+        if ('' === $secret || !preg_match('/^[a-f0-9]{128}$/i', $legacy_signature)) {
+            return false;
+        }
+        return hash_equals(hash_hmac('sha512', $raw, $secret), strtolower($legacy_signature));
     }
 
     private function api_request(string $endpoint, array $data = array(), string $method = 'POST') {
