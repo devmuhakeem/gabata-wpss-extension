@@ -1,3 +1,9 @@
+## 0.2.8
+- Replace manual bank-ID entry with a bank-name dropdown populated from the active Paystack Test/Live Nigerian bank list; the selected option submits its matching numeric ID.
+- Fetch all reported pages (up to 100 records per page), cache the list for six hours per environment, and fail closed if the list is unavailable, invalid, empty, or exceeds the safe page cap.
+- Keep server-side bank-ID validation, existing-refund-only retry safeguards, and non-persistence of customer account details.
+- Extend contract smoke checks for the dropdown and cached bank-list method.
+
 ## 0.2.7
 - Fix Nigerian bank ID validation to request up to 100 banks per page and inspect all pages reported by Paystack, rather than checking only the default first 50.
 - Fail closed with a distinct notice if the bank list is incomplete or cannot be retrieved; no refund retry is sent in those cases.
