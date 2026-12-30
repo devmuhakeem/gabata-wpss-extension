@@ -156,10 +156,14 @@ final class PaystackRefundStore {
                     updated_at = %s
                 WHERE refund_reference = %s AND environment = %s";
         $args = array($status, $paystack_refund_id, sanitize_text_field($paystack_refund_id), $now, $refund_reference, $environment);
-        // Late pending/processing deliveries or an API response must never
-        // downgrade a terminal processed/failed state.
-        if (in_array($status, array('initiating', 'pending', 'processing', 'needs-attention', 'retrying'), true)) {
-            $sql .= " AND status NOT IN ('processed', 'failed')";
+        // A completed refund is terminal: no later event, including a delayed
+        // failed event, may downgrade it. A processed event remains authoritative
+        // and may resolve an earlier failed state after a valid Paystack retry.
+        if ('processed' !== $status) {
+            $sql .= " AND status <> 'processed'";
+            if ('failed' !== $status) {
+                $sql .= " AND status <> 'failed'";
+            }
         }
         // A delayed needs-attention webhook from before an admin retry must
         // not reopen the same attempt while its retry outcome is being checked.
