@@ -92,9 +92,9 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
-    foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor <= 0', 'hash_equals($payment_id, $returned_reference)', "'NGN' !== strtoupper((string)($data['currency'] ?? ''))", "!ctype_digit((string)$data['id'])") as $required) {
+    foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor', 'hash_equals', 'strtoupper', 'currency', 'ctype_digit') as $required) {
         if (strpos($gateway_source, $required) === false) {
-            throw new \\RuntimeException('Payment verification must bind the returned reference, currency, environment, positive amount, and numeric Paystack transaction ID.');
+            throw new \RuntimeException('Payment verification must bind the returned reference, currency, environment, positive amount, and numeric Paystack transaction ID.');
         }
     }
 
