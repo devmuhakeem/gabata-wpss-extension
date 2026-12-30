@@ -14,37 +14,107 @@ final class PaystackRefundAdmin {
     public static function init(): void {
         add_action('wp_dashboard_setup', array(self::class, 'register_dashboard_widget'));
         add_action('admin_post_gabata_retry_paystack_refund', array(self::class, 'handle_retry_refund'));
+        add_action('admin_notices', array(self::class, 'render_recovery_notice'));
     }
 
     public static function handle_retry_refund(): void {
         if (!current_user_can('manage_options')) {
             wp_die(esc_html__('You are not allowed to resolve Paystack refunds.', 'gabata-wpss-extensions'), '', array('response' => 403));
         }
+
         $reference = isset($_POST['refund_reference']) ? sanitize_text_field(wp_unslash($_POST['refund_reference'])) : '';
         if ('' === $reference) {
-            wp_safe_redirect(add_query_arg('gabata_refund_recovery', 'invalid', admin_url('index.php')));
+            self::store_recovery_notice('error', __('The refund reference is missing. No retry was sent.', 'gabata-wpss-extensions'));
+            wp_safe_redirect(admin_url('index.php'));
             exit;
         }
+
         check_admin_referer('gabata_retry_paystack_refund_' . $reference);
         $account_number = isset($_POST['account_number']) ? sanitize_text_field(wp_unslash($_POST['account_number'])) : '';
         $bank_id = isset($_POST['bank_id']) ? sanitize_text_field(wp_unslash($_POST['bank_id'])) : '';
         if (!preg_match('/^[0-9]{10}$/', $account_number) || !preg_match('/^[0-9]{1,10}$/', $bank_id)) {
-            wp_safe_redirect(add_query_arg('gabata_refund_recovery', 'invalid', admin_url('index.php')));
+            self::store_recovery_notice('invalid', __('Enter a valid 10-digit account number and numeric Paystack bank ID. No retry was sent.', 'gabata-wpss-extensions'));
+            wp_safe_redirect(admin_url('index.php'));
             exit;
         }
+
         if (!class_exists(PaystackGateway::class)) {
             $abstract = '\\WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway';
             if (!class_exists($abstract) || !defined('GABATA_WPSS_EXT_PATH')) {
-                wp_safe_redirect(add_query_arg('gabata_refund_recovery', 'error', admin_url('index.php')));
+                self::store_recovery_notice('error', __('The WP Sell Services gateway API is unavailable. No retry was sent.', 'gabata-wpss-extensions'));
+                wp_safe_redirect(admin_url('index.php'));
                 exit;
             }
             require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
         }
+
+        // The gateway sends these values directly to Paystack. They are never
+        // included in the notice, transient, database, or diagnostic log.
         $gateway = new PaystackGateway();
         $result = $gateway->retry_needs_attention_refund($reference, $account_number, $bank_id);
-        $notice = !empty($result['success']) ? 'submitted' : ('retrying' === ($result['status'] ?? '') ? 'review' : 'error');
-        wp_safe_redirect(add_query_arg('gabata_refund_recovery', $notice, admin_url('index.php')));
+        unset($account_number, $bank_id);
+
+        $status = sanitize_key((string)($result['status'] ?? ''));
+        $message = '';
+        $type = 'error';
+        if (!empty($result['success'])) {
+            $type = 'success';
+            $message = (string)($result['message'] ?? __('Paystack accepted the existing refund retry. The order will update only after refund.processed is reconciled.', 'gabata-wpss-extensions'));
+        } elseif ('retrying' === $status) {
+            $type = 'warning';
+            $message = (string)($result['error'] ?? __('The retry outcome is unknown. The refund remains protected against duplicate submission; check Paystack before taking further action.', 'gabata-wpss-extensions'));
+        } else {
+            $message = (string)($result['error'] ?? __('Paystack did not accept the refund retry. Check the refund status before trying again.', 'gabata-wpss-extensions'));
+        }
+
+        $message = sanitize_text_field(wp_strip_all_tags($message));
+        if (function_exists('mb_substr')) {
+            $message = mb_substr($message, 0, 240);
+        } else {
+            $message = substr($message, 0, 240);
+        }
+        self::store_recovery_notice($type, $message);
+        wp_safe_redirect(admin_url('index.php'));
         exit;
+    }
+
+    private static function store_recovery_notice(string $type, string $message): void {
+        $user_id = get_current_user_id();
+        if ($user_id <= 0) {
+            return;
+        }
+        $allowed = array('success', 'warning', 'invalid', 'error');
+        $type = in_array($type, $allowed, true) ? $type : 'error';
+        $message = sanitize_text_field(wp_strip_all_tags($message));
+        set_transient('gabata_paystack_recovery_notice_' . $user_id, array(
+            'type' => $type,
+            'message' => substr($message, 0, 240),
+        ), 5 * MINUTE_IN_SECONDS);
+    }
+
+    public static function render_recovery_notice(): void {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $user_id = get_current_user_id();
+        if ($user_id <= 0) {
+            return;
+        }
+        $key = 'gabata_paystack_recovery_notice_' . $user_id;
+        $notice = get_transient($key);
+        if (!is_array($notice) || empty($notice['message'])) {
+            return;
+        }
+        delete_transient($key);
+        $type = sanitize_key((string)($notice['type'] ?? 'error'));
+        $classes = array(
+            'success' => 'notice-success',
+            'warning' => 'notice-warning',
+            'invalid' => 'notice-error',
+            'error' => 'notice-error',
+        );
+        $class = $classes[$type] ?? 'notice-error';
+        echo '<div class="notice ' . esc_attr($class) . ' is-dismissible"><p>' . esc_html((string)$notice['message']) . '</p></div>';
     }
 
     public static function register_dashboard_widget(): void {
@@ -62,19 +132,6 @@ final class PaystackRefundAdmin {
     public static function render_dashboard_widget(): void {
         if (!current_user_can('manage_options')) {
             return;
-        }
-
-        if (isset($_GET['gabata_refund_recovery'])) {
-            $notice = sanitize_key(wp_unslash($_GET['gabata_refund_recovery']));
-            $messages = array(
-                'submitted' => array('notice-success', __('Paystack accepted the existing refund retry. The order will only be updated after refund.processed is reconciled.', 'gabata-wpss-extensions')),
-                'review' => array('notice-warning', __('The retry outcome could not be confirmed. This refund remains locked against duplicate submission; check Paystack before taking further action.', 'gabata-wpss-extensions')),
-                'invalid' => array('notice-error', __('The submitted recovery details were invalid. No retry was sent.', 'gabata-wpss-extensions')),
-                'error' => array('notice-error', __('The refund could not be retried. Reload the dashboard and inspect its status before trying again.', 'gabata-wpss-extensions')),
-            );
-            if (isset($messages[$notice])) {
-                echo '<div class="notice ' . esc_attr($messages[$notice][0]) . '"><p>' . esc_html($messages[$notice][1]) . '</p></div>';
-            }
         }
 
         $rows = self::get_unresolved_refunds();
