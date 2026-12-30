@@ -1,6 +1,6 @@
 ## GABATA – WP Sell Services Extensions
 
-Version 0.2.7 improves administrator-only recovery form for Paystack refunds in `needs-attention` status. It validates bank IDs against the complete paginated Paystack Nigerian bank list, preserves safe API rejection diagnostics, and verifies the local status update. Customer bank details are sent to Paystack and are not persisted by the extension.
+Version 0.2.8 adds a Paystack-sourced bank-name dropdown to the administrator-only refund recovery form. It maps the selected bank name to its numeric ID, caches the paginated list for six hours, and disables retries if the bank list cannot be verified. Version 0.2.7 improved the recovery form for Paystack refunds in `needs-attention` status. It validates bank IDs against the complete paginated Paystack Nigerian bank list, preserves safe API rejection diagnostics, and verifies the local status update. Customer bank details are sent to Paystack and are not persisted by the extension.
 
 A separate extension plugin for WP Sell Services 2.1.0. The original WP Sell Services plugin remains untouched.
 
