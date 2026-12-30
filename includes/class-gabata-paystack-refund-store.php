@@ -11,7 +11,7 @@ namespace GABATA\WPSS\Gateways;
 defined('ABSPATH') || exit;
 
 final class PaystackRefundStore {
-    private const SCHEMA_VERSION = '1.0.0';
+    private const SCHEMA_VERSION = '1.1.0';
     private const OPTION = 'gabata_paystack_refund_schema';
 
     public static function table(): string {
@@ -37,6 +37,7 @@ final class PaystackRefundStore {
             transaction_reference varchar(128) NOT NULL,
             refund_reference varchar(64) NOT NULL,
             paystack_refund_id varchar(64) NOT NULL DEFAULT '',
+            wpss_order_id bigint(20) unsigned NOT NULL DEFAULT 0,
             amount_minor bigint(20) unsigned NOT NULL,
             currency char(3) NOT NULL DEFAULT 'NGN',
             environment varchar(8) NOT NULL,
@@ -46,7 +47,8 @@ final class PaystackRefundStore {
             PRIMARY KEY  (id),
             UNIQUE KEY environment_refund (environment,refund_reference),
             KEY transaction_status (environment,transaction_id,status),
-            KEY transaction_reference (environment,transaction_reference)
+            KEY transaction_reference (environment,transaction_reference),
+            KEY wpss_order (wpss_order_id)
         ) {$charset};";
         dbDelta($sql);
         $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
@@ -143,6 +145,37 @@ final class PaystackRefundStore {
             array('%s','%s','%s','%s','%d','%s','%s','%s','%s','%s')
         );
         return 1 === $result;
+    }
+
+    /**
+     * Bind a refund started from a specific WPSS order to that order.
+     * A record can be bound once; a different order cannot take it over.
+     */
+    public static function bind_wpss_order(string $refund_reference, string $environment, string $transaction_id, int $order_id): bool {
+        global $wpdb;
+        if ($order_id <= 0 || '' === $transaction_id) {
+            return false;
+        }
+        $table = self::table();
+        $updated = $wpdb->query($wpdb->prepare(
+            "UPDATE {$table}
+             SET wpss_order_id = %d, updated_at = %s
+             WHERE refund_reference = %s AND environment = %s
+             AND transaction_id = %s AND (wpss_order_id = 0 OR wpss_order_id = %d)",
+            $order_id,
+            current_time('mysql', true),
+            $refund_reference,
+            $environment,
+            $transaction_id,
+            $order_id
+        ));
+        if (false === $updated) {
+            return false;
+        }
+        $row = self::find_by_reference($refund_reference, $environment);
+        return is_array($row)
+            && (int)($row['wpss_order_id'] ?? 0) === $order_id
+            && (string)($row['transaction_id'] ?? '') === $transaction_id;
     }
 
     public static function update(string $refund_reference, string $environment, string $status, string $paystack_refund_id = '', bool $allow_retrying_reset = false): bool {
