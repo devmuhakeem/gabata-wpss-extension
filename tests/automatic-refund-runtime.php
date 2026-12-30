@@ -559,6 +559,10 @@ namespace {
     runtime_assert(!empty($target_event['success']), 'Processed targeted refund webhook should reconcile.');
     $last_action = end($GLOBALS['actions']);
     runtime_assert(246 === (int)($last_action[1][3]['order_id'] ?? 0), 'Processed webhook did not pass the originating WPSS order ID to WPSS.');
+    runtime_assert(array(246 => 1) === $last_action[2]['held_during_action'], 'GABATA must hold the explicit WPSS order lock during the WPSS action.');
+    runtime_assert(!empty($last_action[2]['nested_lock_checks'][246]), 'WPSS must re-acquire its order lock re-entrantly.');
+    runtime_assert(empty(\WPSellServices\Services\OrderService::$held), 'The outer GABATA order lock must be released afterward.');
+
 
     // Case 10: distinct partial refunds accumulate exactly; a repeated first event adds no rail total.
     $GLOBALS['wpdb'] = new RuntimeRefundDb();
@@ -774,6 +778,73 @@ namespace {
     runtime_assert(!empty($retried_webhook['success']), 'Processed webhook should reconcile after the lock becomes available.');
     runtime_assert('processed' === $GLOBALS['wpdb']->rows[$blocked_webhook_reference]['status'], 'Retried webhook did not persist the processed status.');
     runtime_assert(1 === count($GLOBALS['actions']), 'Retried processed webhook should emit exactly one WPSS reconciliation action.');
+
+
+    // Case 17: lock every matching unassigned WPSS order in ascending order.
+    \WPSellServices\Services\OrderService::reset();
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->wpss_order_rows = array(
+        array('id' => 402, 'transaction_id' => '70000013'),
+        array('id' => 401, 'transaction_id' => '70000013'),
+    );
+    $GLOBALS['actions'] = array();
+    $multi_ref = 'gabata_refund_multi_order_000000000000000000000000';
+    $multi_tx_ref = 'gabata_dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    runtime_assert(PaystackRefundStore::create(array('transaction_id' => '70000013', 'transaction_reference' => $multi_tx_ref, 'refund_reference' => $multi_ref, 'amount_minor' => 2500, 'environment' => 'test')), 'Could not seed multi-order lock test.');
+    PaystackRefundStore::update($multi_ref, 'test', 'pending', '90061');
+    $GLOBALS['http_queue'] = array(paystack_response(array('id' => 70000013, 'reference' => $multi_tx_ref, 'status' => 'reversed', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 2500)));
+    $multi_event = $gateway->handle_webhook(array('event' => 'refund.processed', 'data' => array('id' => 90061, 'reference' => $multi_ref, 'transaction_reference' => $multi_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed')));
+    runtime_assert(!empty($multi_event['success']), 'Multi-order refund webhook should reconcile.');
+    $multi_action = end($GLOBALS['actions']);
+    runtime_assert(array(401 => 1, 402 => 1) === $multi_action[2]['held_during_action'], 'All matching orders must be locked in ascending order during WPSS reconciliation.');
+    runtime_assert(array(401 => true, 402 => true) === $multi_action[2]['nested_lock_checks'], 'WPSS must re-acquire each outer lock re-entrantly.');
+    runtime_assert(array(402, 401) === array_slice(\WPSellServices\Services\OrderService::$release_calls, -2), 'Outer order locks must be released in reverse order.');
+    runtime_assert(empty(\WPSellServices\Services\OrderService::$held), 'No order locks may remain held.');
+
+    // Case 18: partial acquisition failure releases prior locks and emits no action.
+    \WPSellServices\Services\OrderService::reset();
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->wpss_order_rows = array(array('id' => 501, 'transaction_id' => '70000014'), array('id' => 502, 'transaction_id' => '70000014'));
+    $GLOBALS['actions'] = array();
+    \WPSellServices\Services\OrderService::$fail_order_id = 502;
+    $partial_ref = 'gabata_refund_partial_order_lock_000000000000000000000';
+    $partial_tx_ref = 'gabata_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    runtime_assert(PaystackRefundStore::create(array('transaction_id' => '70000014', 'transaction_reference' => $partial_tx_ref, 'refund_reference' => $partial_ref, 'amount_minor' => 2500, 'environment' => 'test')), 'Could not seed partial-lock test.');
+    PaystackRefundStore::update($partial_ref, 'test', 'pending', '90062');
+    $GLOBALS['http_queue'] = array(paystack_response(array('id' => 70000014, 'reference' => $partial_tx_ref, 'status' => 'reversed', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 2500)));
+    $partial_event = $gateway->handle_webhook(array('event' => 'refund.processed', 'data' => array('id' => 90062, 'reference' => $partial_ref, 'transaction_reference' => $partial_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed')));
+    runtime_assert(empty($partial_event['success']) && !empty($partial_event['retryable']), 'Partial order-lock failure must be retryable.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'Partial order-lock failure must not emit the WPSS action.');
+    runtime_assert(array(501) === \WPSellServices\Services\OrderService::$release_calls, 'Previously acquired locks must be released after partial failure.');
+    runtime_assert(empty(\WPSellServices\Services\OrderService::$held), 'Partial failure must leave no locks held.');
+
+    // Case 19: missing WPSS table must not be mistaken for an empty order lookup.
+    \WPSellServices\Services\OrderService::reset();
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->wpss_table_missing = true;
+    $GLOBALS['actions'] = array();
+    $missing_ref = 'gabata_refund_missing_table_000000000000000000000000000000';
+    $missing_tx_ref = 'gabata_ffffffff-ffff-4fff-8fff-ffffffffffff';
+    runtime_assert(PaystackRefundStore::create(array('transaction_id' => '70000015', 'transaction_reference' => $missing_tx_ref, 'refund_reference' => $missing_ref, 'amount_minor' => 2500, 'environment' => 'test')), 'Could not seed missing-table test.');
+    PaystackRefundStore::update($missing_ref, 'test', 'pending', '90063');
+    $GLOBALS['http_queue'] = array(paystack_response(array('id' => 70000015, 'reference' => $missing_tx_ref, 'status' => 'reversed', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 2500)));
+    $missing_event = $gateway->handle_webhook(array('event' => 'refund.processed', 'data' => array('id' => 90063, 'reference' => $missing_ref, 'transaction_reference' => $missing_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed')));
+    runtime_assert(empty($missing_event['success']) && !empty($missing_event['retryable']), 'Missing WPSS order table must fail closed.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'Missing WPSS order table must not emit the WPSS action.');
+
+    // Case 20: a database error must not be treated as a successful empty lookup.
+    \WPSellServices\Services\OrderService::reset();
+    $GLOBALS['wpdb'] = new RuntimeRefundDb();
+    $GLOBALS['wpdb']->wpss_lookup_error = true;
+    $GLOBALS['actions'] = array();
+    $error_ref = 'gabata_refund_order_lookup_error_000000000000000000000000';
+    $error_tx_ref = 'gabata_12121212-1212-4121-8121-121212121212';
+    runtime_assert(PaystackRefundStore::create(array('transaction_id' => '70000016', 'transaction_reference' => $error_tx_ref, 'refund_reference' => $error_ref, 'amount_minor' => 2500, 'environment' => 'test')), 'Could not seed lookup-error test.');
+    PaystackRefundStore::update($error_ref, 'test', 'pending', '90064');
+    $GLOBALS['http_queue'] = array(paystack_response(array('id' => 70000016, 'reference' => $error_tx_ref, 'status' => 'reversed', 'currency' => 'NGN', 'domain' => 'test', 'amount' => 2500)));
+    $error_event = $gateway->handle_webhook(array('event' => 'refund.processed', 'data' => array('id' => 90064, 'reference' => $error_ref, 'transaction_reference' => $error_tx_ref, 'amount' => 2500, 'currency' => 'NGN', 'domain' => 'test', 'status' => 'processed')));
+    runtime_assert(empty($error_event['success']) && !empty($error_event['retryable']), 'WPSS order lookup error must be retryable.');
+    runtime_assert(0 === count($GLOBALS['actions']), 'WPSS order lookup error must not emit the WPSS action.');
 
     echo "PASS: concurrent processed-state precedence and transaction-lock contention tests passed with the existing refund runtime suite.\n";
 }
