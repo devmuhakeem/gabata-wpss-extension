@@ -638,9 +638,15 @@ final class PaystackGateway extends AbstractPaymentGateway {
         $status = 0 === strpos($event, 'refund.') ? strtolower(substr($event, 7)) : strtolower((string)($data['status'] ?? ''));
         $currency = strtoupper((string)($data['currency'] ?? ''));
         $amount_minor = (int)($data['amount'] ?? 0);
-        $environment = in_array((string)($data['domain'] ?? ''), array('test', 'live'), true)
-            ? (string)$data['domain']
-            : ($this->is_test_mode() ? 'test' : 'live');
+        $expected_environment = $this->is_test_mode() ? 'test' : 'live';
+        $event_domain = strtolower((string)($data['domain'] ?? ''));
+        // The webhook signature is checked with the configured environment's
+        // secret. If Paystack supplies a domain, it must agree with that secret.
+        if ('' !== $event_domain && $event_domain !== $expected_environment) {
+            wpss_log('Paystack refund webhook domain did not match the configured credential environment.', 'error');
+            return array('success' => false, 'error' => __('Paystack refund webhook belongs to a different environment. No local refund state was changed.', 'gabata-wpss-extensions'));
+        }
+        $environment = $expected_environment;
         // Paystack's refund webhook uses `reference` for the merchant-supplied
         // refund reference; `refund_reference` is not consistently populated.
         // Prefer the explicit field when present, then accept Paystack's `reference`.
@@ -684,7 +690,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => $verified->get_error_message());
         }
         $transaction = $verified['data'] ?? array();
-        if (empty($transaction['id']) || !in_array(strtolower((string)($transaction['status'] ?? '')), array('success', 'reversed'), true) || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
+        if (empty($transaction['id'])
+            || !ctype_digit((string)$transaction['id'])
+            || !hash_equals($transaction_reference, (string)($transaction['reference'] ?? ''))
+            || $environment !== strtolower((string)($transaction['domain'] ?? ''))
+            || !in_array(strtolower((string)($transaction['status'] ?? '')), array('success', 'reversed'), true)
+            || 'NGN' !== strtoupper((string)($transaction['currency'] ?? ''))) {
             return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
         }
 
