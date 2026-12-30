@@ -26,13 +26,13 @@ namespace {
     function wpss_log($message, $level = 'info') {}
     function set_transient($key, $value, $expiration) { $GLOBALS['transients'][$key] = $value; }
     function do_action($hook, ...$args) {
-        $held_during_action = \\WPSellServices\\Services\\OrderService::$held;
+        $held_during_action = \WPSellServices\Services\OrderService::$held;
         $nested_lock_checks = array();
         if ('wpss_gateway_refund_received' === $hook) {
             foreach (array_keys($held_during_action) as $order_id) {
-                $nested_lock_checks[$order_id] = \\WPSellServices\\Services\\OrderService::acquire_refund_lock((int)$order_id);
+                $nested_lock_checks[$order_id] = \WPSellServices\Services\OrderService::acquire_refund_lock((int)$order_id);
                 if ($nested_lock_checks[$order_id]) {
-                    \\WPSellServices\\Services\\OrderService::release_refund_lock((int)$order_id);
+                    \WPSellServices\Services\OrderService::release_refund_lock((int)$order_id);
                 }
             }
         }
