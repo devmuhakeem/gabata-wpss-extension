@@ -229,7 +229,7 @@ namespace {
         "'environment' => \$expected_domain",
         "PaystackRefundStore::find_by_reference(\$refund_reference, \$environment)",
         "PaystackRefundStore::create(array(",
-        "$this->fetch_refund_by_reference($refund_reference)",
+        "\$this->fetch_refund_by_reference(\$refund_reference)",
         "same deterministic merchant reference",
         "return false;",
         "An automatic refund attempt already exists",
