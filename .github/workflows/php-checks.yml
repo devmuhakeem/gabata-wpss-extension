@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        php-version: ['8.1', '8.4']
+        php-version: ['8.1', '8.4', '8.5']
     steps:
       - name: Download repository source (archive)
         env:
@@ -33,10 +33,21 @@ jobs:
           php -l gabata-wpss-extension.php
           php -l includes/class-gabata-paystack-gateway.php
           php -l includes/class-gabata-paystack-refund-store.php
+          php -l includes/class-gabata-paystack-refund-admin.php
           php -l tests/contract-smoke.php
+          php -l tests/automatic-refund-runtime.php
       - name: Run WPSS gateway contract smoke test
         working-directory: source
         run: php tests/contract-smoke.php
+      - name: Run automatic refund runtime tests
+        working-directory: source
+        run: php tests/automatic-refund-runtime.php
+      - name: Determine plugin version
+        if: matrix.php-version == '8.1' && github.event_name == 'push'
+        working-directory: source
+        run: |
+          VERSION=$(php -r '$source = file_get_contents("gabata-wpss-extension.php"); if (!preg_match("/^\s*\* Version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m", $source, $matches)) { fwrite(STDERR, "Could not determine plugin version from header.\n"); exit(1); } echo $matches[1];')
+          echo "PLUGIN_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Build installable plugin ZIP
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         run: |
@@ -45,12 +56,58 @@ jobs:
           cp -R source/includes package/gabata-wpss-extension/
           cp source/readme.txt package/gabata-wpss-extension/
           cd package
-          zip -r gabata-wpss-extension-v0.2.1.zip gabata-wpss-extension
+          zip -r "gabata-wpss-extension-v${PLUGIN_VERSION}.zip" gabata-wpss-extension
       - name: Upload installable plugin ZIP
         if: matrix.php-version == '8.1' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: gabata-wpss-extension-v0.2.1
-          path: package/gabata-wpss-extension-v0.2.1.zip
+          name: gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}
+          path: package/gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}.zip
           if-no-files-found: error
           retention-days: 14
+
+  mysql-lock-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: gabata_lock_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Download repository source (archive)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p source
+          curl --fail --location --retry 3 \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA} \
+            -o source.tar.gz
+          tar -xzf source.tar.gz --strip-components=1 -C source
+      - name: Set up PHP with MySQLi
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: mysqli
+          coverage: none
+      - name: Check integration test syntax
+        working-directory: source
+        run: php -l tests/mysql-transaction-lock-integration.php
+      - name: Verify transaction lock across two independent MySQL sessions
+        working-directory: source
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: root
+          MYSQL_DATABASE: gabata_lock_test
+        run: php tests/mysql-transaction-lock-integration.php
