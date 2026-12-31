@@ -4,7 +4,7 @@ Tags: wp-sell-services, paystack, payments
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 0.2.6
+Stable tag: 0.2.9
 License: GPL-2.0-or-later
 
 A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
@@ -46,7 +46,18 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * Only a short-lived, user-specific sanitized result message is retained. Customer account details are not stored in the notice.
 
 == Needs-attention recovery safeguards ==
-* The submitted bank ID is checked against Paystack's Nigerian bank list before the retry request is sent.
+* The submitted bank ID is checked against all pages of Paystack's Nigerian bank list (up to 100 records per page) before the retry request is sent.
 * Paystack API rejection messages and HTTP status are retained for the administrator when the existing refund remains unresolved.
 * The locally stored status is re-read after a retry response; an unconfirmed database update is reported as requiring review.
 * Uncertain network outcomes remain locked to prevent duplicate retry requests. Customer account details are not stored or logged.
+
+== v0.2.8 refund bank selector ==
+* The needs-attention recovery form loads the current environment's Nigerian banks from Paystack and displays bank names in a dropdown, submitting the corresponding numeric ID.
+* The bank list is cached for six hours and follows Paystack pagination. If the list cannot be retrieved or is incomplete, the recovery retry control is withheld; administrators must not guess a bank ID.
+* The customer account number is not stored or logged. The selected bank ID continues to be validated server-side before the existing refund is retried.
+
+== v0.2.9 release hardening ==
+* Align release metadata and installable ZIP naming with the plugin header version.
+* Make CI derive the artifact name from the plugin version to prevent stale, hard-coded package labels.
+* Protect processed refunds from delayed failed webhook events while allowing a later processed event to resolve an earlier failed state.
+* Update the staging verification record and release checklist after the completed v0.2.8 refund lifecycle tests.
