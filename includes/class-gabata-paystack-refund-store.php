@@ -69,17 +69,20 @@ final class PaystackRefundStore {
         $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
     }
 
-    public static function find_by_reference(string $refund_reference, string $environment): ?array {
+    public static function find_by_reference(string $refund_reference, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
             $refund_reference, $environment
         ), ARRAY_A);
+        if (!empty($wpdb->last_error)) {
+            return false;
+        }
         return is_array($row) ? $row : null;
     }
 
-    public static function find_active(string $transaction_id, string $environment): ?array {
+    public static function find_active(string $transaction_id, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = $wpdb->get_row($wpdb->prepare(
@@ -90,25 +93,34 @@ final class PaystackRefundStore {
             $transaction_id,
             $environment
         ), ARRAY_A);
+        if (!empty($wpdb->last_error)) {
+            return false;
+        }
         return is_array($row) ? $row : null;
     }
 
-    public static function processed_total_minor(string $transaction_id, string $environment): int {
+    public static function processed_total_minor(string $transaction_id, string $environment): ?int {
         global $wpdb;
         $table = self::table();
-        return (int)$wpdb->get_var($wpdb->prepare(
+        $amount = $wpdb->get_var($wpdb->prepare(
             "SELECT COALESCE(SUM(amount_minor), 0) FROM {$table}
              WHERE transaction_id = %s AND environment = %s AND status = 'processed'",
             $transaction_id,
             $environment
         ));
+        // COALESCE returns numeric zero for a valid empty result. NULL or a
+        // database error means the refund total is unknown and must fail closed.
+        if (null === $amount || !empty($wpdb->last_error)) {
+            return null;
+        }
+        return (int)$amount;
     }
 
     /**
      * Match an identifier-free webhook only when exactly one attempt fits.
      * Never guess between repeated partial refunds of the same amount.
      */
-    public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): ?array {
+    public static function find_for_event(string $transaction_reference, int $amount_minor, string $environment): array|false|null {
         global $wpdb;
         $table = self::table();
         $rows = $wpdb->get_results($wpdb->prepare(
@@ -119,7 +131,10 @@ final class PaystackRefundStore {
             $amount_minor,
             $environment
         ), ARRAY_A);
-        if (!is_array($rows) || 1 !== count($rows)) {
+        if (!empty($wpdb->last_error) || !is_array($rows)) {
+            return false;
+        }
+        if (1 !== count($rows)) {
             return null;
         }
         return $rows[0];
@@ -204,21 +219,21 @@ final class PaystackRefundStore {
         if ('needs-attention' === $status && !$allow_retrying_reset) {
             $sql .= " AND status <> 'retrying'";
         }
-        return false !== $wpdb->query($wpdb->prepare($sql, $args));
+        $result = $wpdb->query($wpdb->prepare($sql, $args));
+        return false !== $result && (int)$result > 0;
     }
 
-    public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+    /**
+     * Read-only strict event lookup used to obtain the transaction lock key.
+     * An explicit merchant reference is authoritative; supplied Paystack IDs
+     * must agree; identifier-free events must match exactly one attempt.
+     */
+    public static function find_for_event_identifiers(string $transaction_reference, int $amount_minor, string $environment, string $event_reference = '', string $paystack_refund_id = ''): array|false|null {
         global $wpdb;
         $table = self::table();
         $row = null;
 
-        // Prefer exact identifiers, while also constraining the match to the
-        // transaction and amount represented by this webhook.
         if ('' !== $event_reference) {
-            // The merchant reference is authoritative when supplied. If a
-            // Paystack refund ID is also present, it must match the stored ID,
-            // or the record must not have an ID yet. Never fall back to an ID
-            // lookup when an explicit merchant reference failed to match.
             $query = "SELECT * FROM {$table}
                       WHERE refund_reference = %s AND transaction_reference = %s
                       AND amount_minor = %d AND environment = %s";
@@ -234,39 +249,53 @@ final class PaystackRefundStore {
                 "SELECT * FROM {$table}
                  WHERE paystack_refund_id = %s AND transaction_reference = %s
                  AND amount_minor = %d AND environment = %s LIMIT 1",
-                $paystack_refund_id,
-                $transaction_reference,
-                $amount_minor,
-                $environment
+                $paystack_refund_id, $transaction_reference, $amount_minor, $environment
             ), ARRAY_A);
-        }
-
-        // If Paystack supplied an identifier but it did not match, do not
-        // silently fall back to a weaker transaction+amount match.
-        if (!is_array($row) && '' === $event_reference && '' === $paystack_refund_id) {
+        } else {
             $row = self::find_for_event($transaction_reference, $amount_minor, $environment);
         }
+
+        if (false === $row || !empty($wpdb->last_error)) {
+            return false;
+        }
+        return is_array($row) ? $row : null;
+    }
+
+    public static function update_for_event(string $transaction_reference, int $amount_minor, string $environment, string $status, string $event_reference = '', string $paystack_refund_id = ''): ?array {
+        global $wpdb;
+        $table = self::table();
+        $row = self::find_for_event_identifiers(
+            $transaction_reference, $amount_minor, $environment, $event_reference, $paystack_refund_id
+        );
         if (!is_array($row)) {
             return null;
         }
 
         $reference = (string)$row['refund_reference'];
-        if (!self::update($reference, $environment, $status, $paystack_refund_id)) {
-            return null;
-        }
+        $updated = self::update($reference, $environment, $status, $paystack_refund_id);
 
-        // Return the persisted state. A late event may be blocked by the
-        // terminal-state guard, in which case the database remains authoritative.
-        $updated = $wpdb->get_row($wpdb->prepare(
+        // Always verify persisted state. A zero-row UPDATE is not success by
+        // itself: it may mean a terminal-state guard, an idempotent repeat, or
+        // a failed/no-op write. Accept only an already-persisted target or a
+        // terminal state that must not be downgraded by this older event.
+        $persisted = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table} WHERE refund_reference = %s AND environment = %s LIMIT 1",
             $reference,
             $environment
         ), ARRAY_A);
-        if (!is_array($updated)
-            || (string)$updated['transaction_reference'] !== $transaction_reference
-            || (int)$updated['amount_minor'] !== $amount_minor) {
+        if (!is_array($persisted)
+            || (string)$persisted['transaction_reference'] !== $transaction_reference
+            || (int)$persisted['amount_minor'] !== $amount_minor) {
             return null;
         }
-        return $updated;
+
+        $persisted_status = (string)($persisted['status'] ?? '');
+        $safe_noop = $persisted_status === $status
+            || ('processed' === $persisted_status && 'processed' !== $status)
+            || ('failed' === $persisted_status && 'processed' !== $status);
+        if (!$updated && !$safe_noop) {
+            return null;
+        }
+        return $persisted;
     }
 }

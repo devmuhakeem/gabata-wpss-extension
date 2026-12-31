@@ -50,6 +50,8 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'test_mode' => array('type' => 'checkbox', 'label' => __('Test mode', 'gabata-wpss-extensions'), 'description' => __('Use Paystack test credentials.', 'gabata-wpss-extensions')),
             'test_secret_key' => array('type' => 'password', 'label' => __('Test secret key', 'gabata-wpss-extensions'), 'description' => __('Paystack test secret key.', 'gabata-wpss-extensions')),
             'live_secret_key' => array('type' => 'password', 'label' => __('Live secret key', 'gabata-wpss-extensions'), 'description' => __('Paystack live secret key.', 'gabata-wpss-extensions')),
+            'test_webhook_signing_secret' => array('type' => 'password', 'label' => __('Test webhook signing secret', 'gabata-wpss-extensions'), 'description' => __('Paystack test webhook signing secret (whsec_...). Used to verify the Paystack-Signature header. Leave blank while using the legacy X-Paystack-Signature header.', 'gabata-wpss-extensions')),
+            'live_webhook_signing_secret' => array('type' => 'password', 'label' => __('Live webhook signing secret', 'gabata-wpss-extensions'), 'description' => __('Paystack live webhook signing secret (whsec_...). Used to verify the Paystack-Signature header. Leave blank while using the legacy X-Paystack-Signature header.', 'gabata-wpss-extensions')),
         );
     }
 
@@ -69,7 +71,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
             'enabled' => empty($input['enabled']) ? 0 : 1,
             'test_mode' => empty($input['test_mode']) ? 0 : 1,
         );
-        foreach (array('test_secret_key', 'live_secret_key') as $key) {
+        foreach (array('test_secret_key', 'live_secret_key', 'test_webhook_signing_secret', 'live_webhook_signing_secret') as $key) {
             $candidate = trim((string)($input[$key] ?? ''));
             $out[$key] = '' !== $candidate ? sanitize_text_field(wp_unslash($candidate)) : (string)($old[$key] ?? '');
         }
@@ -86,7 +88,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 echo '<input type="checkbox" id="wpss-paystack-' . esc_attr($key) . '" name="' . esc_attr($name) . '" value="1" ' . checked(!empty($value), true, false) . '>';
             } else {
                 echo '<input class="regular-text" type="password" autocomplete="new-password" id="wpss-paystack-' . esc_attr($key) . '" name="' . esc_attr($name) . '" value="">';
-                if (!empty($value)) echo '<p class="description">' . esc_html__('A key is saved. Leave blank to keep it.', 'gabata-wpss-extensions') . '</p>';
+                if (!empty($value)) echo '<p class="description">' . esc_html__('A secret is saved. Leave blank to keep it.', 'gabata-wpss-extensions') . '</p>';
             }
             echo '<p class="description">' . esc_html($field['description']) . '</p></td></tr>';
         }
@@ -319,6 +321,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
         try {
             $processed_minor = PaystackRefundStore::processed_total_minor($transaction_id, $environment);
             $wp_recorded_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
+            if (null === $processed_minor || null === $wp_recorded_minor) {
+                return array(
+                    'success' => false,
+                    'status' => 'reconciliation-pending',
+                    'error' => __('GABATA could not read both refund ledgers reliably. No new refund was submitted; restore database access and reconcile the records before retrying.', 'gabata-wpss-extensions'),
+                );
+            }
             if ($processed_minor !== $wp_recorded_minor) {
                 return array(
                     'success' => false,
@@ -328,6 +337,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
             }
 
             $active = PaystackRefundStore::find_active($transaction_id, $environment);
+            if (false === $active) {
+                return array(
+                    'success' => false,
+                    'status' => 'reconciliation-pending',
+                    'error' => __('GABATA could not reliably check for an existing refund attempt. No new Paystack refund was submitted; restore database access before retrying.', 'gabata-wpss-extensions'),
+                );
+            }
             if ($active) {
                 $status = (string)$active['status'];
                 $message = 'needs-attention' === $status
@@ -517,12 +533,12 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /** Sum the WPSS refund ledger for every order attached to this charge. */
-    private function get_wpss_recorded_refund_minor(string $transaction_id): int {
+    private function get_wpss_recorded_refund_minor(string $transaction_id): ?int {
         global $wpdb;
         $table = $wpdb->prefix . 'wpss_orders';
         $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
-        if ($exists !== $table) {
-            return 0;
+        if ($exists !== $table || !empty($wpdb->last_error)) {
+            return null;
         }
         $amount = $wpdb->get_var($wpdb->prepare(
             "SELECT COALESCE(SUM(refunded_amount), 0) FROM {$table}
@@ -530,6 +546,9 @@ final class PaystackGateway extends AbstractPaymentGateway {
             $transaction_id,
             self::ID
         ));
+        if (null === $amount || !empty($wpdb->last_error)) {
+            return null;
+        }
         return (int)round((float)$amount * 100);
     }
 
@@ -644,7 +663,30 @@ final class PaystackGateway extends AbstractPaymentGateway {
      * WPSS's refund_unsettled lock prevents refunding a charge that already paid
      * an order and prevents a late webhook from settling a refunded charge.
      */
+    /** Serialize every settlement decision with refund creation and webhook reconciliation. */
     private function settle_or_refund(array $verified): array {
+        $transaction_id = (string)($verified['transaction_id'] ?? '');
+        $environment = (string)($verified['environment'] ?? '');
+        if ('' === $transaction_id || !ctype_digit($transaction_id)
+            || !in_array($environment, array('test', 'live'), true)) {
+            return $this->settle_or_refund_under_lock($verified);
+        }
+        if (!PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
+            wpss_log(sprintf('Paystack transaction %s settlement deferred because its GABATA transaction lock is busy.', $transaction_id), 'warning');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Another payment or refund operation is reconciling this transaction. Paystack may retry the notification; no settlement or refund action was started.', 'gabata-wpss-extensions'),
+            );
+        }
+        try {
+            return $this->settle_or_refund_under_lock($verified);
+        } finally {
+            PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
+        }
+    }
+
+    private function settle_or_refund_under_lock(array $verified): array {
         $transaction_id = (string)($verified['transaction_id'] ?? '');
         $transaction_reference = (string)($verified['transaction_reference'] ?? '');
         $metadata = (array)($verified['metadata'] ?? array());
@@ -659,6 +701,13 @@ final class PaystackGateway extends AbstractPaymentGateway {
 
         $refund_reference = 'gabata_unsettled_' . substr(hash('sha256', self::ID . '|' . $transaction_id), 0, 32);
         $existing_refund = PaystackRefundStore::find_by_reference($refund_reference, $environment);
+        if (false === $existing_refund) {
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('GABATA could not reliably check for an existing automatic refund. No settlement or new Paystack refund was started; restore database access before retrying.', 'gabata-wpss-extensions'),
+            );
+        }
 
         // A previously initiated automatic refund takes precedence over settlement.
         // This persistent check survives transient expiry and protects replays.
@@ -861,7 +910,110 @@ final class PaystackGateway extends AbstractPaymentGateway {
     }
 
     /** Reconcile Paystack's asynchronous refund lifecycle with WPSS. */
+    /**
+     * Resolve the stored attempt first, then serialize every lifecycle update
+     * with settlement, refund creation, and administrator retry operations.
+     */
     private function handle_refund_webhook(string $event, array $data): array {
+        $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
+        $status = 0 === strpos($event, 'refund.') ? strtolower(substr($event, 7)) : strtolower((string)($data['status'] ?? ''));
+        $amount_minor = (int)($data['amount'] ?? 0);
+        $environment = $this->is_test_mode() ? 'test' : 'live';
+        $event_reference = sanitize_text_field((string)($data['refund_reference'] ?? $data['reference'] ?? ''));
+        $paystack_refund_id = sanitize_text_field((string)($data['id'] ?? ''));
+
+        if ('' === $transaction_reference || $amount_minor <= 0
+            || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))) {
+            return $this->handle_refund_webhook_under_lock($event, $data);
+        }
+
+        $attempt = PaystackRefundStore::find_for_event_identifiers(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $event_reference,
+            $paystack_refund_id
+        );
+        if (false === $attempt) {
+            wpss_log(sprintf('Paystack refund webhook lookup failed for transaction %s; returning a retryable response.', $transaction_reference), 'error');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('GABATA could not read its refund records. Retry this webhook; no local refund state was changed.', 'gabata-wpss-extensions'),
+            );
+        }
+        if (!is_array($attempt) && '' !== $event_reference) {
+            // An explicit merchant reference may identify the lock owner even
+            // when another supplied identifier conflicts. The locked handler
+            // still performs the full strict match and will reject the event.
+            $attempt = PaystackRefundStore::find_by_reference($event_reference, $environment);
+            if (false === $attempt) {
+                wpss_log(sprintf('Paystack refund reference lookup failed for transaction %s; returning a retryable response.', $transaction_reference), 'error');
+                return array(
+                    'success' => false,
+                    'retryable' => true,
+                    'error' => __('GABATA could not read the referenced refund record. Retry this webhook; no local refund state was changed.', 'gabata-wpss-extensions'),
+                );
+            }
+        }
+        if (!is_array($attempt)) {
+            // Do not let an event arriving before its local attempt is visible
+            // mutate a record that may be created concurrently after this lookup.
+            wpss_log(sprintf('Paystack refund webhook for transaction %s did not match a stored attempt; no local state was changed.', $transaction_reference), 'warning');
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund event did not match a stored refund attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
+            );
+        }
+
+        $transaction_id = (string)($attempt['transaction_id'] ?? '');
+        if ('' === $transaction_id || !ctype_digit($transaction_id)
+            || !PaystackRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
+            wpss_log(sprintf('Paystack refund webhook for transaction %s was deferred because its GABATA transaction lock is busy.', $transaction_reference), 'warning');
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Another payment or refund operation is reconciling this transaction. Retry this webhook; no refund state or WPSS order was changed.', 'gabata-wpss-extensions'),
+            );
+        }
+
+        try {
+            // The handler repeats the strict identifier match while the lock is
+            // held, so stale pre-lock lookup data is never trusted for a write.
+            return $this->handle_refund_webhook_under_lock($event, $data);
+        } finally {
+            PaystackRefundStore::release_transaction_lock($transaction_id, $environment);
+        }
+    }
+
+    /**
+     * Identify a definite merchant-reference / Paystack-ID conflict separately
+     * from a database persistence failure, so genuine conflicts are acknowledged
+     * while transient storage failures remain retryable.
+     */
+    private function has_conflicting_refund_id(
+        string $transaction_reference,
+        int $amount_minor,
+        string $environment,
+        string $event_reference,
+        string $paystack_refund_id
+    ): bool {
+        if ('' === $event_reference || '' === $paystack_refund_id) {
+            return false;
+        }
+        $stored = PaystackRefundStore::find_by_reference($event_reference, $environment);
+        if (!is_array($stored)) {
+            return false;
+        }
+        $stored_id = (string)($stored['paystack_refund_id'] ?? '');
+        return (string)($stored['transaction_reference'] ?? '') === $transaction_reference
+            && (int)($stored['amount_minor'] ?? 0) === $amount_minor
+            && '' !== $stored_id
+            && !hash_equals($stored_id, $paystack_refund_id);
+    }
+
+    private function handle_refund_webhook_under_lock(string $event, array $data): array {
         $transaction_reference = sanitize_text_field((string)($data['transaction_reference'] ?? ''));
         if ('' === $transaction_reference) {
             wpss_log('Paystack refund webhook did not include transaction_reference.', 'warning');
@@ -891,7 +1043,7 @@ final class PaystackGateway extends AbstractPaymentGateway {
         }
 
         if (in_array($status, array('pending', 'processing', 'needs-attention', 'failed'), true)) {
-            PaystackRefundStore::update_for_event(
+            $updated = PaystackRefundStore::update_for_event(
                 $transaction_reference,
                 $amount_minor,
                 $environment,
@@ -899,6 +1051,17 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 $event_reference,
                 $paystack_refund_id
             );
+            if (!is_array($updated)) {
+                wpss_log(
+                    sprintf('Paystack refund event %s for transaction %s could not be persisted. Returning a retryable response.', $event, $transaction_reference),
+                    'error'
+                );
+                return array(
+                    'success' => false,
+                    'retryable' => true,
+                    'error' => __('Paystack refund status could not be saved locally. Retry this webhook; no WP Sell Services order was changed.', 'gabata-wpss-extensions'),
+                );
+            }
         }
 
         if (in_array($status, array('pending', 'processing'), true)) {
@@ -932,6 +1095,24 @@ final class PaystackGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Could not verify the original successful NGN transaction for the processed refund.', 'gabata-wpss-extensions'));
         }
 
+        if ($this->has_conflicting_refund_id(
+            $transaction_reference,
+            $amount_minor,
+            $environment,
+            $event_reference,
+            $paystack_refund_id
+        )) {
+            wpss_log(
+                sprintf('Paystack refund event for transaction %s carried a refund ID that conflicts with the stored merchant reference. No local state was changed.', $transaction_reference),
+                'warning'
+            );
+            return array(
+                'success' => true,
+                'unmatched' => true,
+                'message' => __('Paystack refund identifiers conflict with the stored attempt. No local state was changed; administrator review may be required.', 'gabata-wpss-extensions'),
+            );
+        }
+
         $stored = PaystackRefundStore::update_for_event(
             $transaction_reference,
             $amount_minor,
@@ -952,9 +1133,10 @@ final class PaystackGateway extends AbstractPaymentGateway {
                 'error'
             );
             return array(
-                'success' => true,
+                'success' => false,
+                'retryable' => true,
                 'unmatched' => true,
-                'message' => __('Paystack refund was received but could not be safely matched to a stored refund attempt. WP Sell Services was not changed; administrator review is required.', 'gabata-wpss-extensions'),
+                'error' => __('Paystack reported a processed refund, but GABATA could not persist a unique matching refund attempt. Retry this webhook; WP Sell Services was not changed.', 'gabata-wpss-extensions'),
             );
         }
 
@@ -971,27 +1153,117 @@ final class PaystackGateway extends AbstractPaymentGateway {
             set_transient('wpss_unsettled_' . md5(self::ID . '|' . (string)$transaction['id']), 1, WEEK_IN_SECONDS);
         }
 
-        do_action(
-            'wpss_gateway_refund_received',
-            self::ID,
+        $wpss_context = array(
+            'refund_id' => $refund_id,
+            'currency' => 'NGN',
+        ) + ((int)($stored['wpss_order_id'] ?? 0) > 0
+            ? array('order_id' => (int)$stored['wpss_order_id'])
+            : array());
+
+        if (!$this->dispatch_wpss_refund_received(
             (string)$transaction['id'],
             (float)$amount_minor / 100,
-            array(
-                'refund_id' => $refund_id,
-                'currency' => 'NGN',
-            ) + ((int)($stored['wpss_order_id'] ?? 0) > 0
-                ? array('order_id' => (int)$stored['wpss_order_id'])
-                : array())
-        );
+            $wpss_context
+        )) {
+            wpss_log(
+                sprintf('Processed Paystack refund for transaction %s could not safely acquire all WPSS order refund locks. WPSS reconciliation was deferred.', (string)$transaction['id']),
+                'warning'
+            );
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'error' => __('Paystack confirmed the refund, but WP Sell Services order locks could not be acquired safely. Retry this webhook; WP Sell Services was not changed by this attempt.', 'gabata-wpss-extensions'),
+            );
+        }
 
         return array('success' => true, 'message' => __('Processed Paystack refund reconciled with WP Sell Services.', 'gabata-wpss-extensions'));
     }
 
+    /**
+     * Run WPSS refund reconciliation while holding its own order-level locks.
+     *
+     * WPSS acquires these same locks internally. Its OrderService lock is
+     * re-entrant on the same database connection, so WPSS can safely nest
+     * its hold while this outer hold prevents its deferred unlocked fallback.
+     */
+    private function dispatch_wpss_refund_received(string $transaction_id, float $amount, array $context): bool {
+        if (!class_exists('\WPSellServices\Services\OrderService')
+            || !method_exists('\WPSellServices\Services\OrderService', 'acquire_refund_lock')
+            || !method_exists('\WPSellServices\Services\OrderService', 'release_refund_lock')) {
+            return false;
+        }
+
+        global $wpdb;
+        $order_ids = array();
+        $explicit_order_id = (int)($context['order_id'] ?? 0);
+
+        if ($explicit_order_id > 0) {
+            $order_ids = array($explicit_order_id);
+        } else {
+            if (!is_object($wpdb) || !method_exists($wpdb, 'prepare')
+                || !method_exists($wpdb, 'get_var') || !method_exists($wpdb, 'get_results')) {
+                return false;
+            }
+
+            $table = $wpdb->prefix . 'wpss_orders';
+            $like = method_exists($wpdb, 'esc_like') ? $wpdb->esc_like($table) : addcslashes($table, '_%\\\\');
+            $found_table = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $like));
+            if ((string)$found_table !== $table || !empty($wpdb->last_error)) {
+                return false;
+            }
+
+            $transaction_ids = array($transaction_id);
+            $charge_id = sanitize_text_field((string)($context['charge_id'] ?? ''));
+            if ('' !== $charge_id && !in_array($charge_id, $transaction_ids, true)) {
+                $transaction_ids[] = $charge_id;
+            }
+            $placeholders = implode(', ', array_fill(0, count($transaction_ids), '%s'));
+            $sql = $wpdb->prepare(
+                "SELECT id FROM {$table} WHERE transaction_id IN ({$placeholders}) ORDER BY id ASC",
+                $transaction_ids
+            );
+            $rows = $wpdb->get_results($sql, ARRAY_A);
+            if (!is_array($rows) || !empty($wpdb->last_error)) {
+                return false;
+            }
+
+            foreach ($rows as $row) {
+                $id = (int)(is_array($row) ? ($row['id'] ?? 0) : ($row->id ?? 0));
+                if ($id <= 0) {
+                    return false;
+                }
+                $order_ids[] = $id;
+            }
+            $order_ids = array_values(array_unique($order_ids));
+            sort($order_ids, SORT_NUMERIC);
+        }
+
+        $locked_ids = array();
+        try {
+            foreach ($order_ids as $order_id) {
+                if (!\WPSellServices\Services\OrderService::acquire_refund_lock($order_id)) {
+                    return false;
+                }
+                $locked_ids[] = $order_id;
+            }
+
+            do_action('wpss_gateway_refund_received', self::ID, $transaction_id, $amount, $context);
+            return true;
+        } catch (\Throwable $error) {
+            wpss_log('WPSS refund reconciliation raised an exception while GABATA held the order locks: ' . $error->getMessage(), 'error');
+            return false;
+        } finally {
+            foreach (array_reverse($locked_ids) as $order_id) {
+                \WPSellServices\Services\OrderService::release_refund_lock($order_id);
+            }
+        }
+    }
+
     public function handle_webhook_callback(): void {
         $raw = file_get_contents('php://input');
-        $signature = (string)($_SERVER['HTTP_PAYSTACK_SIGNATURE'] ?? $_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
-        $secret = $this->secret_key();
-        if ('' === $secret || '' === $signature || !is_string($raw) || !hash_equals(hash_hmac('sha512', $raw, $secret), $signature)) {
+        $paystack_signature = (string)($_SERVER['HTTP_PAYSTACK_SIGNATURE'] ?? '');
+        $legacy_signature = (string)($_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '');
+        if (!is_string($raw) || !$this->verify_webhook_signature($raw, $paystack_signature, $legacy_signature)) {
             status_header(401); exit;
         }
         $payload = json_decode($raw, true);
@@ -1087,6 +1359,71 @@ final class PaystackGateway extends AbstractPaymentGateway {
     private function secret_key(): string {
         $field = $this->is_test_mode() ? 'test_secret_key' : 'live_secret_key';
         return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    private function webhook_signing_secret(): string {
+        $field = $this->is_test_mode() ? 'test_webhook_signing_secret' : 'live_webhook_signing_secret';
+        return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    /**
+     * Verify Paystack's current timestamped signing-secret header, or its
+     * legacy raw-body signature while the signing-secret migration is pending.
+     * A present but invalid current header never falls back to the legacy one.
+     */
+    private function verify_webhook_signature(string $raw, string $paystack_signature, string $legacy_signature): bool {
+        if ('' !== trim($paystack_signature)) {
+            $secret = $this->webhook_signing_secret();
+            if ('' === $secret) {
+                return false;
+            }
+
+            $timestamp = null;
+            $signatures = array();
+            foreach (explode(',', $paystack_signature) as $part) {
+                $separator = strpos($part, '=');
+                if (false === $separator) {
+                    continue;
+                }
+                $key = trim(substr($part, 0, $separator));
+                $value = trim(substr($part, $separator + 1));
+                if ('t' === $key) {
+                    if (null !== $timestamp || !ctype_digit($value)) {
+                        return false;
+                    }
+                    $timestamp = (int)$value;
+                } elseif ('v1' === $key) {
+                    $colon = strpos($value, ':');
+                    if (false === $colon) {
+                        continue;
+                    }
+                    $key_id = substr($value, 0, $colon);
+                    $signature = substr($value, $colon + 1);
+                    if (preg_match('/^whk_[A-Za-z0-9_-]+$/', $key_id)
+                        && preg_match('/^[a-f0-9]{128}$/i', $signature)) {
+                        $signatures[] = strtolower($signature);
+                    }
+                }
+            }
+
+            if (null === $timestamp || abs(time() - $timestamp) > 300 || empty($signatures)) {
+                return false;
+            }
+
+            $expected = hash_hmac('sha512', (string)$timestamp . '.' . $raw, $secret);
+            foreach ($signatures as $signature) {
+                if (hash_equals($expected, $signature)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        $secret = $this->secret_key();
+        if ('' === $secret || !preg_match('/^[a-f0-9]{128}$/i', $legacy_signature)) {
+            return false;
+        }
+        return hash_equals(hash_hmac('sha512', $raw, $secret), strtolower($legacy_signature));
     }
 
     private function api_request(string $endpoint, array $data = array(), string $method = 'POST') {
