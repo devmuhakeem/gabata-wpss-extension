@@ -21,14 +21,17 @@ final class PaystackRefundAdmin {
         if (!current_user_can('manage_options')) {
             wp_die(esc_html__('You are not allowed to resolve Paystack refunds.', 'gabata-wpss-extensions'), '', array('response' => 403));
         }
-        $reference = isset($_POST['refund_reference']) ? sanitize_text_field(wp_unslash($_POST['refund_reference'])) : '';
+        $raw_reference = $_POST['refund_reference'] ?? '';
+        $reference = is_string($raw_reference) ? sanitize_text_field(wp_unslash($raw_reference)) : '';
         if ('' === $reference) {
             self::redirect_with_notice('error', __('The refund reference is missing. No retry was sent.', 'gabata-wpss-extensions'));
             exit;
         }
         check_admin_referer('gabata_retry_paystack_refund_' . $reference);
-        $account_number = isset($_POST['account_number']) ? sanitize_text_field(wp_unslash($_POST['account_number'])) : '';
-        $bank_id = isset($_POST['bank_id']) ? sanitize_text_field(wp_unslash($_POST['bank_id'])) : '';
+        $raw_account_number = $_POST['account_number'] ?? '';
+        $raw_bank_id = $_POST['bank_id'] ?? '';
+        $account_number = is_string($raw_account_number) ? sanitize_text_field(wp_unslash($raw_account_number)) : '';
+        $bank_id = is_string($raw_bank_id) ? sanitize_text_field(wp_unslash($raw_bank_id)) : '';
         if (!preg_match('/^[0-9]{10}$/', $account_number) || !preg_match('/^[0-9]{1,10}$/', $bank_id)) {
             self::redirect_with_notice('error', __('The submitted recovery details were invalid. No retry was sent.', 'gabata-wpss-extensions'));
             exit;

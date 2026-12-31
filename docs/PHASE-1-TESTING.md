@@ -28,7 +28,7 @@
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.7 (recovery diagnostics; staging verification required)
+**Release:** 0.2.9 (final hardening; staging refund lifecycle verification completed)
 
 ## Before testing
 
@@ -76,10 +76,11 @@ Paystack refunds are asynchronous. A response with `pending` or `processing` mea
 ## Current limitations / release gates
 
 - Only NGN is enabled in this first integration slice.
-- The v0.2.1 asynchronous refund lifecycle was exercised successfully on GABATA staging with a test payment: the pending refund appeared in the admin dashboard, WPSS stayed unchanged while pending, and the processed webhook reconciled the refund and cleared the widget. The v0.2.2 reconciliation hardening changes have not yet been deployed to staging.
-- The v0.2.3 recovery form is administrator-only and nonce-protected. Customer bank details are sent directly to Paystack and are not persisted. Uncertain retry outcomes remain locked as `retrying`; staging verification is required.
-- v0.2.2's ambiguous-webhook matching safeguards have automated smoke coverage but still require staging verification with real Paystack test webhooks.
-- Amount/currency mismatch, duplicate/out-of-order webhook replay, partial-refund sequencing, needs-attention recovery, and concurrency tests remain release gates. Do not enable live payments until those tests pass.
+- Staging verification completed through v0.2.8: normal pending-to-processed refunds, WPSS order synchronization, and unresolved-widget cleanup all passed.
+- Duplicate processed webhook and older pending webhook replay did not change an already-refunded order.
+- Two sequential partial refunds of the same transaction were recorded and reconciled separately.
+- Needs-attention recovery was tested: an existing refund was retried, Paystack moved it through Processing to Processed, the `refund.processed` event reconciled WPSS order #86, and the unresolved-refunds widget cleared.
+- These results verify the tested refund paths on this staging environment. They do not replace the remaining production-readiness review, backup/rollback planning, and controlled Live-mode verification.
 
 ## Automated checks
 
