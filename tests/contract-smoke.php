@@ -13,9 +13,18 @@ namespace {
         public string $prefix = 'wp_';
         public array $results = array();
         public array $row_sequence = array();
+        public array $rows = array();
         public int $get_results_calls = 0;
         public int $query_calls = 0;
-        public function prepare($query, ...$args) { return $query; }
+        public string $last_query = '';
+        public function prepare($query, ...$args) {
+            if (1 === count($args) && is_array($args[0])) $args = $args[0];
+            $index = 0;
+            return preg_replace_callback('/%[sd]/', function ($match) use (&$index, $args) {
+                $value = $args[$index++] ?? '';
+                return '%d' === $match[0] ? (string)(int)$value : "'" . addslashes((string)$value) . "'";
+            }, $query);
+        }
         public function get_results($query, $format = null) {
             $this->get_results_calls++;
             return $this->results;
@@ -23,7 +32,24 @@ namespace {
         public function get_row($query, $format = null) {
             return count($this->row_sequence) ? array_shift($this->row_sequence) : null;
         }
-        public function query($query) { $this->query_calls++; return 1; }
+        public function query($query) {
+            $this->query_calls++;
+            $this->last_query = $query;
+            if (!preg_match("/SET status = '([^']+)'/", $query, $status_match)
+                || !preg_match("/WHERE refund_reference = '([^']+)' AND environment = '([^']+)'/", $query, $key_match)) {
+                return 0;
+            }
+            $reference = $key_match[1];
+            if (!isset($this->rows[$reference])) return 0;
+            foreach (array('processed', 'failed', 'retrying') as $terminal) {
+                if (strpos($query, "status <> '{$terminal}'") !== false
+                    && $this->rows[$reference]['status'] === $terminal) {
+                    return 0;
+                }
+            }
+            $this->rows[$reference]['status'] = $status_match[1];
+            return 1;
+        }
     }
     class WP_Error { public function __construct(...$args) {} }
     class WP_REST_Response { public function __construct(...$args) {} }
@@ -65,14 +91,25 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-admin.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
 
+    $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, 'if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id())') === false
+        || strpos($gateway_source, 'verified_customer_id = (int)') === false) {
+        throw new \RuntimeException('The Paystack customer return handler must bind settlement to the authenticated payment owner.');
+    }
+    foreach (array('returned_reference', 'returned_domain', 'expected_domain', 'amount_minor', 'hash_equals', 'strtoupper', 'currency', 'ctype_digit', 'returned_amount_minor', 'refund_reference', 'transaction_reference', 'transaction_matches', 'transaction_id', 'processed_minor !== $wp_recorded_minor', 'expected_environment', 'event_domain', 'different environment', '$transaction[\'reference\']', '$transaction[\'domain\']', 'is_string($raw_nonce)', 'is_string($raw_payment_id)', 'requested_identity_matches', 'configured environment. No refund was submitted.', 'The refund lookup did not match the requested Paystack transaction ID and configured environment. No refund was submitted.', 'Paystack returned a refund that did not match the stored reference') as $required) {
+        if (strpos($gateway_source, $required) === false) {
+            throw new \RuntimeException('Payment verification must bind the returned reference, currency, environment, positive amount, and numeric Paystack transaction ID.');
+        }
+    }
+
     $gateway = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackGateway::class);
     if (!$gateway->isInstantiable()) throw new \RuntimeException('Gateway is not instantiable.');
-    foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode') as $method) {
+    foreach (array('init', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback', 'handle_return', 'is_test_mode', 'get_nigerian_banks') as $method) {
         if (!$gateway->hasMethod($method)) throw new \RuntimeException('Missing gateway method: ' . $method);
     }
 
     $admin = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundAdmin::class);
-    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'format_order_ids') as $method) {
+    foreach (array('init', 'register_dashboard_widget', 'render_dashboard_widget', 'render_recovery_notice', 'redirect_with_notice', 'format_order_ids') as $method) {
         if (!$admin->hasMethod($method)) throw new \RuntimeException('Missing refund-admin method: ' . $method);
     }
     $format_orders = $admin->getMethod('format_order_ids');
@@ -82,13 +119,25 @@ namespace {
         throw new \RuntimeException('Refund admin did not format multiple linked order IDs correctly.');
     }
     $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
+    foreach (array('is_string($raw_reference)', 'is_string($raw_account_number)', 'is_string($raw_bank_id)') as $required) {
+        if (strpos($admin_source, $required) === false) {
+            throw new \RuntimeException('Refund admin handler must reject malformed array inputs safely.');
+        }
+    }
     if (strpos($admin_source, 'GROUP_CONCAT(DISTINCT o.id ORDER BY o.id SEPARATOR') === false
         || strpos($admin_source, 'GROUP BY r.id') === false) {
         throw new \RuntimeException('Refund admin query must aggregate matching WPSS orders into one refund row.');
     }
 
+    $store_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-store.php');
+    if (strpos($store_source, "'retrying'") === false
+        || strpos($store_source, "status <> 'retrying'") === false
+        || strpos($store_source, 'account_number') !== false) {
+        throw new \RuntimeException('Refund store must lock uncertain retries, ignore stale needs-attention events, and never persist customer account numbers.');
+    }
+
     $store = new \ReflectionClass(\GABATA\WPSS\Gateways\PaystackRefundStore::class);
-    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_active', 'find_by_reference', 'find_for_event', 'processed_total_minor', 'create', 'update', 'update_for_event') as $method) {
         if (!$store->hasMethod($method)) throw new \RuntimeException('Missing refund-store method: ' . $method);
     }
 
@@ -119,6 +168,26 @@ namespace {
         throw new \RuntimeException('Unknown explicit refund references must not trigger fallback matching.');
     }
 
+    // Simulate persisted state transitions, not merely SQL-string construction.
+    $wpdb->rows['attempt_a'] = array('status' => 'processed');
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'failed');
+    if ('processed' !== $wpdb->rows['attempt_a']['status']) {
+        throw new \RuntimeException('A delayed failed event must not downgrade a processed refund.');
+    }
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'pending');
+    if ('processed' !== $wpdb->rows['attempt_a']['status']) {
+        throw new \RuntimeException('A delayed pending event must not downgrade a processed refund.');
+    }
+    $wpdb->rows['attempt_a']['status'] = 'failed';
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'pending');
+    if ('failed' !== $wpdb->rows['attempt_a']['status']) {
+        throw new \RuntimeException('A pending event must not overwrite a failed refund.');
+    }
+    \GABATA\WPSS\Gateways\PaystackRefundStore::update('attempt_a', 'test', 'processed');
+    if ('processed' !== $wpdb->rows['attempt_a']['status']) {
+        throw new \RuntimeException('A later authoritative processed event must resolve an earlier failed state.');
+    }
+
     // A uniquely matched event returns the persisted state after the update.
     $wpdb->results = array(
         array('refund_reference' => 'attempt_a', 'transaction_reference' => 'tx_1', 'amount_minor' => 5000, 'environment' => 'test', 'status' => 'pending'),
@@ -131,5 +200,96 @@ namespace {
         throw new \RuntimeException('Refund event reconciliation must return the persisted status.');
     }
 
-    echo "PASS: Paystack gateway, refund store, admin widget, and reconciliation safeguards.\n";
+    if (!$gateway->hasMethod('retry_needs_attention_refund')) {
+        throw new \RuntimeException('Missing needs-attention recovery method.');
+    }
+    $admin_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-refund-admin.php');
+    foreach (array("add_action('admin_notices'", 'render_recovery_notice', 'set_transient', 'get_transient', 'delete_transient', 'redirect_with_notice', '5 * MINUTE_IN_SECONDS') as $required) {
+        if (strpos($admin_source, $required) === false) throw new \RuntimeException('Recovery results must use one-time global admin notices.');
+    }
+    if (strpos($admin_source, 'account_number') === false || strpos($admin_source, 'preg_replace') === false) {
+        throw new \RuntimeException('Recovery notice handling must redact potential account details.');
+    }
+    foreach (array('admin_post_gabata_retry_paystack_refund', 'current_user_can', 'check_admin_referer', 'Retry Existing Refund') as $required) {
+        if (strpos($admin_source, $required) === false) {
+            throw new \RuntimeException('Missing secure refund recovery control: ' . $required);
+        }
+    }
+    if (strpos($admin_source, 'name="bank_id"') === false
+        || strpos($admin_source, 'get_bank_options') === false
+        || strpos($admin_source, 'Select the customer bank') === false
+        || strpos($admin_source, 'Paystack bank ID') !== false) {
+        throw new \RuntimeException('Refund recovery must offer Paystack bank names with mapped IDs, not a manually typed bank ID.');
+    }
+    // Automatic unsettled refunds must be persisted before the Paystack request,
+    // checked before replay settlement, and only count as complete when processed.
+    foreach (array(
+        "'transaction_reference' => \$returned_reference",
+        "'amount_minor' => \$amount_minor",
+        "'environment' => \$expected_domain",
+        "PaystackRefundStore::find_by_reference(\$refund_reference, \$environment)",
+        "PaystackRefundStore::create(array(",
+        "\$this->fetch_refund_by_reference(\$refund_reference)",
+        "same deterministic merchant reference",
+        "return false;",
+        "An automatic refund attempt already exists",
+        "return \$refund_completed;",
+        "\$refund_completed = 'processed' === \$status",
+        "array('pending', 'processing', 'needs-attention'), true)",
+        "The automatic refund is tracked by GABATA but is not yet complete",
+        "wpss_unsettled_' . md5(self::ID . '|' . (string)\$transaction['id'])",
+        "WPSS settlement is blocked"
+    ) as $required) {
+        if (strpos($gateway_source, $required) === false) {
+            throw new \RuntimeException('Automatic unsettled-refund persistence or completion guard is missing: ' . $required);
+        }
+    }
+    if (strpos($gateway_source, "gabata_paystack_unsettled_' . md5(\$transaction_id)") !== false) {
+        throw new \RuntimeException('Automatic unsettled refunds must not rely on the old seven-day GABATA transient.');
+    }
+
+    $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, 'gabata_paystack_ng_banks_') === false
+        || strpos($gateway_source, '6 * HOUR_IN_SECONDS') === false
+        || strpos($gateway_source, 'perPage=100&page=') === false) {
+        throw new \RuntimeException('Paystack bank selector must use cached, paginated bank data.');
+    }
+    $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
+    if (strpos($gateway_source, "\$data['refund_reference'] ?? \$data['reference'] ?? ''") === false) {
+        throw new \RuntimeException('Paystack webhook must accept its merchant refund identifier from data.reference when refund_reference is null.');
+    }
+    if (strpos($gateway_source, 'refund/retry_with_customer_details/') === false
+        || strpos($gateway_source, "'retrying'") === false
+        || strpos($gateway_source, 'refund_account_details') === false) {
+        throw new \RuntimeException('Needs-attention recovery endpoint or duplicate-protection logic is missing.');
+    }
+    foreach (array('validate_paystack_bank_id', 'bank?country=nigeria&use_cursor=false&perPage=100&page=', 'get_error_data', 'http_status', 'local refund record did not confirm the update', 'pageCount', 'complete Nigerian bank list') as $required) {
+        if (strpos($gateway_source, $required) === false) {
+            throw new \RuntimeException('Missing recovery diagnostics or bank validation safeguard: ' . $required);
+        }
+    }
+    if (strpos($gateway_source, 'Paystack rejected the retry (HTTP') === false) {
+        throw new \RuntimeException('The actual Paystack retry rejection must be preserved for administrator diagnostics.');
+    }
+    // Release metadata and CI package naming must follow the plugin header version.
+    $plugin_header = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
+    $readme = file_get_contents(__DIR__ . '/../readme.txt');
+    $workflow = file_get_contents(__DIR__ . '/../.github/workflows/php-checks.yml');
+    if (!preg_match('/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m', $plugin_header, $version_match)) {
+        throw new \RuntimeException('Plugin header version is missing or invalid.');
+    }
+    $plugin_version = $version_match[1];
+    if (strpos($plugin_header, "GABATA_WPSS_EXT_VERSION', '{$plugin_version}'") === false
+        || strpos($readme, 'Stable tag: ' . $plugin_version) === false) {
+        throw new \RuntimeException('Plugin header, runtime constant, and readme stable tag versions must match.');
+    }
+    foreach (array('PLUGIN_VERSION=$VERSION', 'gabata-wpss-extension-v${PLUGIN_VERSION}.zip', 'gabata-wpss-extension-v${{ env.PLUGIN_VERSION }}.zip') as $required) {
+        if (strpos($workflow, $required) === false) {
+            throw new \RuntimeException('CI package naming must be derived from the plugin version: ' . $required);
+        }
+    }
+    if (strpos($workflow, 'gabata-wpss-extension-v0.2.7.zip') !== false) {
+        throw new \RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
+    }
+    echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }

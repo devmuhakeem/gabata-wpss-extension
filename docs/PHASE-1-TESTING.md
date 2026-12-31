@@ -1,8 +1,34 @@
+## v0.2.8 bank-name selector
+- Open a needs-attention refund in Test mode and confirm the recovery form shows a bank-name dropdown populated from Paystack's Test Nigerian bank list.
+- Confirm selecting a bank submits its matching numeric ID; no manual bank-ID field should be present.
+- Confirm the list is cached per environment and that an unavailable/incomplete list disables the retry control with a clear notice.
+- Confirm the customer account number is still submitted only to Paystack and is not saved or logged.
+- Confirm the existing refund is retried only once and normal webhook reconciliation remains unchanged.
+
+## v0.2.7 paginated bank-list validation
+- Confirm the validator requests `perPage=100` and follows Paystack's reported `meta.pageCount` pages.
+- Confirm a bank on a later page is accepted, while an unknown ID is rejected without sending a refund retry.
+- Confirm bank-list API errors and incomplete pagination fail closed; no customer account details are sent.
+
+## v0.2.7 needs-attention recovery diagnostics
+- Confirm the bank ID is checked against Paystack's Nigerian bank list before a retry request is sent.
+- Submit a deliberately unknown numeric bank ID in a controlled test and confirm the form reports that the ID was not found; confirm no retry request was sent and the refund remains needs-attention.
+- With a valid bank ID, verify that the retry result reports Paystack's actual safe API rejection message and HTTP status when the request is rejected.
+- If Paystack accepts the retry, confirm the local status is updated to pending or processing and re-read from the database before success is reported.
+- If the POST outcome is uncertain, confirm the extension checks the same Paystack refund ID and does not send a second retry.
+- Confirm no customer account number or bank details appear in logs, notices, or the extension database.
+
+## v0.2.4 regression test: Paystack refund reference field
+- Confirm the Paystack `refund.processed` payload includes `data.reference` and may set `data.refund_reference` to `null`.
+- Confirm the webhook handler uses `data.reference` as the exact local refund reference when `refund_reference` is empty.
+- Confirm matching remains constrained by transaction reference, amount, and environment; no weak fallback is used when an explicit identifier is supplied.
+- After deployment, replay the same delivered `refund.processed` event only if needed for reconciliation; confirm the exact local refund attempt becomes `processed`, the WPSS order is refunded once, and the widget clears.
+
 # Phase 1 — staging test checklist
 
 **Target:** WP Sell Services 2.1.0, PHP 8.1+  
 **Gateway:** Paystack hosted checkout, NGN only  
-**Release:** 0.2.2 (hardening branch; staging verification still required)
+**Release:** 0.2.9 (final hardening; staging refund lifecycle verification completed)
 
 ## Before testing
 
@@ -39,6 +65,7 @@
 | Duplicate refund.processed webhook | No duplicate refund amount or vendor-earnings reversal |
 | refund.failed webhook | Attempt becomes retryable; order is not marked refunded |
 | refund.needs-attention webhook | Attempt is held for administrator follow-up; no duplicate refund is submitted |
+| Administrator resolves needs-attention refund | Existing Paystack refund ID is retried with customer-provided bank details; details are not stored; order remains unchanged until `refund.processed` |
 | Uncertain create-refund HTTP response | Extension checks the saved unique reference before any retry; no duplicate request |
 | Test secret blanked in settings | Previously saved secret remains stored |
 
@@ -49,10 +76,11 @@ Paystack refunds are asynchronous. A response with `pending` or `processing` mea
 ## Current limitations / release gates
 
 - Only NGN is enabled in this first integration slice.
-- The v0.2.1 asynchronous refund lifecycle was exercised successfully on GABATA staging with a test payment: the pending refund appeared in the admin dashboard, WPSS stayed unchanged while pending, and the processed webhook reconciled the refund and cleared the widget. The v0.2.2 reconciliation hardening changes have not yet been deployed to staging.
-- The `needs-attention` workflow currently prevents duplicate requests and logs the need for administrator follow-up; submitting customer bank details through Paystack's retry-refund endpoint is not yet implemented.
-- v0.2.2's ambiguous-webhook matching safeguards have automated smoke coverage but still require staging verification with real Paystack test webhooks.
-- Amount/currency mismatch, duplicate/out-of-order webhook replay, partial-refund sequencing, needs-attention recovery, and concurrency tests remain release gates. Do not enable live payments until those tests pass.
+- Staging verification completed through v0.2.8: normal pending-to-processed refunds, WPSS order synchronization, and unresolved-widget cleanup all passed.
+- Duplicate processed webhook and older pending webhook replay did not change an already-refunded order.
+- Two sequential partial refunds of the same transaction were recorded and reconciled separately.
+- Needs-attention recovery was tested: an existing refund was retried, Paystack moved it through Processing to Processed, the `refund.processed` event reconciled WPSS order #86, and the unresolved-refunds widget cleared.
+- These results verify the tested refund paths on this staging environment. They do not replace the remaining production-readiness review, backup/rollback planning, and controlled Live-mode verification.
 
 ## Automated checks
 
