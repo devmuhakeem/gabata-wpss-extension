@@ -92,8 +92,34 @@ final class PaystackGateway extends AbstractPaymentGateway {
             }
             echo '<p class="description">' . esc_html($field['description']) . '</p></td></tr>';
         }
-        $url = function_exists('wpss_get_payment_callback_url') ? wpss_get_payment_callback_url(self::ID) : home_url('/?wpss_payment_callback=1&wpss_gateway=paystack');
-        echo '<tr><th>' . esc_html__('Webhook URL', 'gabata-wpss-extensions') . '</th><td><code>' . esc_html($url) . '</code><p class="description">' . esc_html__('Subscribe to charge.success and all refund lifecycle events: refund.pending, refund.processing, refund.needs-attention, refund.failed, and refund.processed.', 'gabata-wpss-extensions') . '</p></td></tr>';
+        $callback_helper_available = function_exists('wpss_get_payment_callback_url');
+        $url = $callback_helper_available
+            ? wpss_get_payment_callback_url(self::ID)
+            : add_query_arg(array('wpss_payment_callback' => 1, 'wpss_gateway' => self::ID), home_url('/'));
+        $home = home_url('/');
+        $site = site_url('/');
+        $callback_host = strtolower((string)wp_parse_url($url, PHP_URL_HOST));
+        $home_host = strtolower((string)wp_parse_url($home, PHP_URL_HOST));
+        $callback_scheme = strtolower((string)wp_parse_url($url, PHP_URL_SCHEME));
+        $home_scheme = strtolower((string)wp_parse_url($home, PHP_URL_SCHEME));
+        $uses_pretty_permalinks = (bool)get_option('permalink_structure');
+        echo '<tr><th>' . esc_html__('Paystack webhook URL', 'gabata-wpss-extensions') . '</th><td><code>' . esc_html($url) . '</code><p class="description">' . esc_html__('Register this exact URL in the matching Paystack environment. Subscribe to charge.success and all refund lifecycle events: refund.pending, refund.processing, refund.needs-attention, refund.failed, and refund.processed.', 'gabata-wpss-extensions') . '</p></td></tr>';
+        echo '<tr><th>' . esc_html__('Callback URL diagnostics', 'gabata-wpss-extensions') . '</th><td>';
+        echo '<p><strong>' . esc_html__('WordPress Home URL:', 'gabata-wpss-extensions') . '</strong> <code>' . esc_html($home) . '</code></p>';
+        echo '<p><strong>' . esc_html__('WordPress Site URL:', 'gabata-wpss-extensions') . '</strong> <code>' . esc_html($site) . '</code></p>';
+        echo '<p><strong>' . esc_html__('URL constants:', 'gabata-wpss-extensions') . '</strong> ' . esc_html(defined('WP_HOME') ? 'WP_HOME is defined' : 'WP_HOME is not defined') . '; ' . esc_html(defined('WP_SITEURL') ? 'WP_SITEURL is defined' : 'WP_SITEURL is not defined') . '</p>';
+        echo '<p><strong>' . esc_html__('Permalink routing:', 'gabata-wpss-extensions') . '</strong> ' . esc_html($uses_pretty_permalinks ? __('Pretty permalinks', 'gabata-wpss-extensions') : __('Plain permalinks', 'gabata-wpss-extensions')) . '</p>';
+        echo '<p><strong>' . esc_html__('Callback source:', 'gabata-wpss-extensions') . '</strong> ' . esc_html($callback_helper_available ? __('WP Sell Services callback helper', 'gabata-wpss-extensions') : __('Extension fallback (WPSS helper unavailable)', 'gabata-wpss-extensions')) . '</p>';
+        if (!$callback_helper_available) {
+            echo '<p class="notice notice-warning inline">' . esc_html__('WP Sell Services callback helper was not available when this screen rendered. Confirm WP Sell Services is active and compatible.', 'gabata-wpss-extensions') . '</p>';
+        } elseif ('' === $callback_host || $callback_host !== $home_host) {
+            echo '<p class="notice notice-warning inline">' . esc_html__('The generated callback host does not match the configured Home URL host. Review the WordPress URL configuration before registering this webhook.', 'gabata-wpss-extensions') . '</p>';
+        }
+        if ('https' !== $callback_scheme || 'https' !== $home_scheme) {
+            echo '<p class="notice notice-warning inline">' . esc_html__('The generated callback or Home URL is not using HTTPS. Configure HTTPS before using this callback for Paystack webhooks.', 'gabata-wpss-extensions') . '</p>';
+        }
+        echo '<p class="description">' . esc_html__('These values are read-only diagnostics. The extension does not change WordPress URLs or force a domain. On mapped domains, reverse-proxy setups, or multisite installations, confirm the intended public Home URL with your hosting configuration.', 'gabata-wpss-extensions') . '</p>';
+        echo '</td></tr>';
         echo '</tbody></table>';
     }
 
