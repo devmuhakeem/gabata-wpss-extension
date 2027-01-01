@@ -16,8 +16,8 @@ define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-store.php';
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-admin.php';
-\GABATA\WPSS\Gateways\PaystackRefundAdmin::init();
-register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRefundStore', 'install' ) );
+\\GABATA\\WPSS\\Gateways\\PaystackRefundAdmin::init();
+register_activation_hook( __FILE__, array( '\\\\GABATA\\\\WPSS\\\\Gateways\\\\PaystackRefundStore', 'install' ) );
 
 /**
  * Register before WP Sell Services builds its gateway list, but defer class
@@ -26,8 +26,8 @@ register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRe
  */
 add_action( 'plugins_loaded', static function (): void {
     add_filter( 'wpss_payment_gateways', static function ( array $gateways ): array {
-        $abstract = '\\WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway';
-        $contract = '\\WPSellServices\\Integrations\\Contracts\\PaymentGatewayInterface';
+        $abstract = '\\\\WPSellServices\\\\Integrations\\\\Gateways\\\\AbstractPaymentGateway';
+        $contract = '\\\\WPSellServices\\\\Integrations\\\\Contracts\\\\PaymentGatewayInterface';
 
         if ( ! class_exists( $abstract ) || ! interface_exists( $contract ) ) {
             add_action( 'admin_notices', static function (): void {
@@ -41,10 +41,17 @@ add_action( 'plugins_loaded', static function (): void {
         }
 
         require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
+        require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-flutterwave-gateway.php';
 
-        $gateway = new \GABATA\WPSS\Gateways\PaystackGateway();
-        $gateway->init();
-        $gateways['paystack'] = $gateway;
+        $paystack = new \\\\GABATA\\\\WPSS\\\\Gateways\\\\PaystackGateway();
+        $paystack->init();
+        $gateways['paystack'] = $paystack;
+
+        // Flutterwave is registered for administrator configuration, but its
+        // is_enabled() remains false until explicitly enabled with credentials.
+        $flutterwave = new \\\\GABATA\\\\WPSS\\\\Gateways\\\\FlutterwaveGateway();
+        $flutterwave->init();
+        $gateways['flutterwave'] = $flutterwave;
 
         return $gateways;
     }, 20 );
