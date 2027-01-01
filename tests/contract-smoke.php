@@ -301,7 +301,11 @@ namespace {
     foreach (array('gabata_flutterwave_refunds', 'environment_refund', 'flutterwave_refund_id', "status = 'processed'", 'GET_LOCK', 'RELEASE_LOCK') as $required) {
         if (strpos($flutterwave_store_source, $required) === false) throw new \RuntimeException('Flutterwave refund ledger is missing a persistence or idempotency safeguard: ' . $required);
     }
+    if (strpos($flutterwave_store_source, "status NOT IN ('processed','failed')") === false) {
+        throw new \\RuntimeException('Flutterwave refund terminal outcomes must not be reversed by delayed or duplicate events.');
+    }
 
+    $flutterwave = new \\ReflectionClass(\\GABATA\\WPSS\\Gateways\\FlutterwaveGateway::class);
     foreach (array('verify_refund', 'normalize_refund_status') as $method) {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund verification method: ' . $method);
     }
