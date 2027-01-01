@@ -319,12 +319,13 @@ namespace {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
     }
     $flutterwave_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
-    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave refund request was sent', 'transactions/\' . rawurlencode($transaction_id) . \'/refund', 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
-    if (strpos($flutterwave_source, "'flutterwave_ref' => (string)$verified['flw_ref']") === false
-        || substr_count($flutterwave_source, "wpss_pre_process_gateway_refund") !== 1) {
-        throw new \RuntimeException('Flutterwave must persist the original provider reference before submission and register its WPSS refund hook only once.');
+    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave refund request was sent', "transactions/' . rawurlencode($transaction_id) . '/refund", 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
+        if (strpos($flutterwave_source, $required) === false) throw new \\RuntimeException('Flutterwave verification or refund safeguard is missing: ' . $required);
     }
-        if (strpos($flutterwave_source, $required) === false) throw new \RuntimeException('Flutterwave verification or fail-closed refund safeguard is missing: ' . $required);
+    if (strpos($flutterwave_source, "'flw_ref' => (string)($data['flw_ref'] ?? '')") === false
+        || substr_count($flutterwave_source, "wpss_pre_process_gateway_refund") !== 1
+        || strpos($flutterwave_source, "completed-offline") === false) {
+        throw new \\RuntimeException('Flutterwave must retain the original payment reference, register the WPSS refund hook once, and require review for offline completion.');
     }
     $bootstrap_source = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
     if (strpos($bootstrap_source, 'FlutterwaveGateway') !== false) throw new \RuntimeException('Flutterwave must remain unregistered until refund reconciliation is complete.');
