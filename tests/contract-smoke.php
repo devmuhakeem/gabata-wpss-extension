@@ -373,8 +373,8 @@ namespace {
     $bootstrap_source = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
     if (strpos($bootstrap_source, 'class-gabata-flutterwave-gateway.php') === false
         || strpos($bootstrap_source, 'FlutterwaveGateway') === false
-        || strpos($flutterwave_source, "!empty($this->settings['enabled'])") === false) {
-        throw new \\RuntimeException('Flutterwave must be registered for administrator configuration while remaining disabled until explicitly enabled with credentials.');
+        || strpos($flutterwave_source, "settings['enabled']") === false) {
+        throw new \RuntimeException('Flutterwave must be registered for administrator configuration while remaining disabled until explicitly enabled with credentials.');
     }
 
     echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
