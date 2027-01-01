@@ -1,0 +1,256 @@
+<?php
+/**
+ * Flutterwave gateway implementation for WP Sell Services 2.1.0.
+ * Intentionally not registered by the extension bootstrap until refund
+ * reconciliation and the full automated test suite are complete.
+ *
+ * @package GABATA\WPSS\Gateways
+ */
+declare(strict_types=1);
+namespace GABATA\WPSS\Gateways;
+
+use WPSellServices\Checkout\CheckoutIntent;
+use WPSellServices\Checkout\CheckoutIntentService;
+use WPSellServices\Integrations\Gateways\AbstractPaymentGateway;
+use WP_Error;
+use WP_REST_Response;
+
+defined('ABSPATH') || exit;
+
+final class FlutterwaveGateway extends AbstractPaymentGateway {
+    private const ID = 'flutterwave';
+    private const OPTION = 'wpss_flutterwave_settings';
+    private const API = 'https://api.flutterwave.com/v3/';
+    private array $settings;
+
+    public function __construct() {
+        $value = get_option(self::OPTION, array());
+        $this->settings = is_array($value) ? $value : array();
+    }
+
+    public function get_id(): string { return self::ID; }
+    public function get_name(): string { return __('Flutterwave', 'gabata-wpss-extensions'); }
+    public function get_description(): string { return __('Pay securely through Flutterwave hosted checkout.', 'gabata-wpss-extensions'); }
+    public function is_enabled(): bool { return !empty($this->settings['enabled']) && '' !== $this->secret_key() && '' !== $this->webhook_secret_hash(); }
+    public function is_test_mode(): bool { return !empty($this->settings['test_mode']); }
+    public function supports_currency(string $currency): bool { return 'NGN' === strtoupper($currency); }
+
+    public function init(): void {
+        add_action('admin_init', array($this, 'register_settings'));
+        add_action('wpss_payment_callback_flutterwave', array($this, 'handle_webhook_callback'));
+        add_action('template_redirect', array($this, 'handle_return'), 1);
+    }
+
+    public function get_settings_fields(): array {
+        return array(
+            'enabled' => array('type' => 'checkbox', 'label' => __('Enable Flutterwave', 'gabata-wpss-extensions')),
+            'test_mode' => array('type' => 'checkbox', 'label' => __('Test mode', 'gabata-wpss-extensions')),
+            'test_secret_key' => array('type' => 'password', 'label' => __('Test secret key', 'gabata-wpss-extensions')),
+            'live_secret_key' => array('type' => 'password', 'label' => __('Live secret key', 'gabata-wpss-extensions')),
+            'test_webhook_secret_hash' => array('type' => 'password', 'label' => __('Test webhook secret hash', 'gabata-wpss-extensions')),
+            'live_webhook_secret_hash' => array('type' => 'password', 'label' => __('Live webhook secret hash', 'gabata-wpss-extensions')),
+        );
+    }
+
+    public function register_settings(): void {
+        register_setting(self::OPTION, self::OPTION, array(
+            'type' => 'array',
+            'default' => array(),
+            'sanitize_callback' => array($this, 'sanitize_settings'),
+        ));
+    }
+
+    public function sanitize_settings($input): array {
+        $input = is_array($input) ? $input : array();
+        $old = get_option(self::OPTION, array());
+        $old = is_array($old) ? $old : array();
+        $out = array('enabled' => empty($input['enabled']) ? 0 : 1, 'test_mode' => empty($input['test_mode']) ? 0 : 1);
+        foreach (array('test_secret_key', 'live_secret_key', 'test_webhook_secret_hash', 'live_webhook_secret_hash') as $key) {
+            $candidate = trim((string)($input[$key] ?? ''));
+            $out[$key] = '' !== $candidate ? sanitize_text_field(wp_unslash($candidate)) : (string)($old[$key] ?? '');
+        }
+        return $out;
+    }
+
+    public function create_payment(float $amount, string $currency, array $metadata = array()): array {
+        if (!$this->supports_currency($currency) || $amount <= 0) {
+            return array('success' => false, 'error' => __('Flutterwave currently requires a positive NGN payment.', 'gabata-wpss-extensions'));
+        }
+        $customer = get_userdata((int)($metadata['customer_id'] ?? 0));
+        if (!$customer || !is_email($customer->user_email)) {
+            return array('success' => false, 'error' => __('A valid WPSS customer email is required.', 'gabata-wpss-extensions'));
+        }
+        $reference = 'gabata_fw_' . strtolower(wp_generate_uuid4());
+        $payload = array(
+            'tx_ref' => $reference,
+            'amount' => number_format($amount, 2, '.', ''),
+            'currency' => 'NGN',
+            'redirect_url' => add_query_arg('wpss_flutterwave_return', $reference, home_url('/')),
+            'customer' => array('email' => $customer->user_email, 'name' => $customer->display_name),
+            'meta' => array('integration' => 'gabata-wpss-extensions', 'wpss' => $metadata),
+            'customizations' => array('title' => get_bloginfo('name'), 'description' => __('WP Sell Services payment', 'gabata-wpss-extensions')),
+        );
+        $response = $this->api_request('payments', $payload);
+        if (is_wp_error($response)) return array('success' => false, 'error' => $response->get_error_message());
+        $data = $response['data'] ?? array();
+        if ('success' !== strtolower((string)($response['status'] ?? '')) || empty($data['link'])) {
+            return array('success' => false, 'error' => __('Flutterwave did not return a valid hosted checkout link.', 'gabata-wpss-extensions'));
+        }
+        return array('success' => true, 'id' => $reference, 'authorization_url' => esc_url_raw((string)$data['link']));
+    }
+
+    /**
+     * Verify by Flutterwave's numeric transaction ID. Never settle from the
+     * browser redirect or webhook payload alone.
+     */
+    public function process_payment(string $payment_id): array {
+        $payment_id = trim($payment_id);
+        if ('' === $payment_id || !ctype_digit($payment_id) || (int)$payment_id <= 0) {
+            return array('success' => false, 'error' => __('Invalid Flutterwave transaction ID.', 'gabata-wpss-extensions'));
+        }
+        $response = $this->api_request('transactions/' . rawurlencode($payment_id) . '/verify', array(), 'GET');
+        if (is_wp_error($response)) return array('success' => false, 'error' => $response->get_error_message());
+        $data = $response['data'] ?? array();
+        $meta = $data['meta']['wpss'] ?? array();
+        $amount = (float)($data['amount'] ?? 0);
+        $expected = (float)($meta['amount'] ?? 0);
+        if ('success' !== strtolower((string)($response['status'] ?? ''))
+            || 'successful' !== strtolower((string)($data['status'] ?? ''))
+            || !is_array($meta)
+            || (int)($meta['customer_id'] ?? 0) <= 0
+            || !preg_match('/^gabata_fw_[a-f0-9-]{36}$/i', (string)($data['tx_ref'] ?? ''))
+            || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))
+            || $amount <= 0
+            || $expected <= 0
+            || $amount + 0.00001 < $expected
+            || !ctype_digit((string)($data['id'] ?? ''))
+            || !hash_equals($payment_id, (string)$data['id'])) {
+            return array('success' => false, 'error' => __('Flutterwave verification did not match the transaction ID, successful status, NGN currency, amount, and WPSS customer metadata.', 'gabata-wpss-extensions'));
+        }
+        return array(
+            'success' => true,
+            'transaction_id' => (string)$data['id'],
+            'transaction_reference' => (string)$data['tx_ref'],
+            'amount' => $amount,
+            'currency' => 'NGN',
+            'metadata' => $meta,
+        );
+    }
+
+    public function process_refund(string $transaction_id, ?float $amount = null, string $reason = ''): array {
+        // Fail closed until the persistent refund ledger, provider refund
+        // verification, webhook lifecycle, and WPSS reconciliation are added.
+        return array('success' => false, 'status' => 'unavailable', 'error' => __('Flutterwave refunds are not yet enabled in this integration. No refund request was sent.', 'gabata-wpss-extensions'));
+    }
+
+    public function handle_webhook(array $payload): array {
+        $event = strtolower((string)($payload['event'] ?? ''));
+        if (false !== strpos($event, 'refund')) {
+            return array('success' => false, 'retryable' => true, 'error' => __('Flutterwave refund reconciliation is not yet enabled.', 'gabata-wpss-extensions'));
+        }
+        $data = $payload['data'] ?? array();
+        $id = is_array($data) ? (string)($data['id'] ?? '') : '';
+        if ('' === $id) return array('success' => false, 'error' => __('Flutterwave webhook did not include a transaction ID.', 'gabata-wpss-extensions'));
+        $verified = $this->process_payment($id);
+        if (empty($verified['success'])) return $verified;
+        return $this->settle_verified_payment($verified);
+    }
+
+    public function rest_create_intent(CheckoutIntent $intent, array $request) {
+        $result = $this->create_payment($intent->amount, $intent->currency, $intent->metadata);
+        if (empty($result['success'])) return new WP_Error('flutterwave_initialize_failed', $result['error'] ?? __('Could not start Flutterwave checkout.', 'gabata-wpss-extensions'), array('status' => 400));
+        return new WP_REST_Response(array('gateway' => self::ID, 'reference' => $result['id'], 'authorization_url' => $result['authorization_url']), 201);
+    }
+
+    public function rest_confirm_payment(array $params) {
+        $raw_id = $params['payment_id'] ?? '';
+        if (!is_string($raw_id)) return new WP_Error('flutterwave_invalid_payment_id', __('Invalid Flutterwave transaction ID.', 'gabata-wpss-extensions'), array('status' => 400));
+        $verified = $this->process_payment(sanitize_text_field($raw_id));
+        if (empty($verified['success'])) return new WP_Error('flutterwave_verification_failed', $verified['error'] ?? __('Could not verify Flutterwave payment.', 'gabata-wpss-extensions'), array('status' => 400));
+        if ((int)$verified['metadata']['customer_id'] !== get_current_user_id()) {
+            return new WP_Error('flutterwave_payment_not_yours', __('This payment does not belong to the current customer.', 'gabata-wpss-extensions'), array('status' => 403));
+        }
+        $result = $this->settle_verified_payment($verified);
+        if (empty($result['success'])) return new WP_Error('flutterwave_settlement_failed', $result['error'] ?? __('Payment settlement is pending.', 'gabata-wpss-extensions'), array('status' => 409));
+        return new WP_REST_Response(array('gateway' => self::ID, 'order_id' => (int)($result['order_id'] ?? 0), 'status' => 'paid'));
+    }
+
+    private function settle_verified_payment(array $verified): array {
+        $meta = (array)($verified['metadata'] ?? array());
+        return (new CheckoutIntentService())->settle_from_metadata(
+            self::ID,
+            (string)$verified['transaction_id'],
+            (float)$verified['amount'],
+            (string)$verified['currency'],
+            $meta,
+            (int)($meta['customer_id'] ?? 0)
+        );
+    }
+
+    public function handle_webhook_callback(): void {
+        $raw = file_get_contents('php://input');
+        $provided = (string)($_SERVER['HTTP_VERIF_HASH'] ?? '');
+        $expected = $this->webhook_secret_hash();
+        if (!is_string($raw) || '' === $expected || '' === $provided || !hash_equals($expected, $provided)) {
+            status_header(401); exit;
+        }
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) { status_header(400); exit; }
+        $result = $this->handle_webhook($payload);
+        status_header(!empty($result['success']) || !empty($result['ignored']) ? 200 : 500);
+        exit;
+    }
+
+    public function handle_return(): void {
+        if (!isset($_GET['wpss_flutterwave_return'])) return;
+        $raw = $_GET['transaction_id'] ?? '';
+        if (!is_string($raw)) { wp_safe_redirect(home_url('/')); exit; }
+        $verified = $this->process_payment(sanitize_text_field(wp_unslash($raw)));
+        if (!empty($verified['success'])
+            && (int)($verified['metadata']['customer_id'] ?? 0) === get_current_user_id()
+            && is_user_logged_in()) {
+            $this->settle_verified_payment($verified);
+        }
+        $url = function_exists('wpss_get_dashboard_url') ? wpss_get_dashboard_url('orders') : home_url('/');
+        wp_safe_redirect($url);
+        exit;
+    }
+
+    public function get_settings_card(): ?array {
+        return array('title' => $this->get_name(), 'description' => $this->get_description(), 'option_group' => self::OPTION, 'order' => 40, 'test_mode' => $this->is_test_mode());
+    }
+
+    public function render_payment_form(float $amount, string $currency, int $order_id): string {
+        if (!$this->is_enabled() || !$this->supports_currency($currency)) return '';
+        return '<div class="wpss-flutterwave-payment"><p>' . esc_html__('You will be redirected to Flutterwave to complete your payment securely.', 'gabata-wpss-extensions') . '</p></div>';
+    }
+
+    private function secret_key(): string {
+        $field = $this->is_test_mode() ? 'test_secret_key' : 'live_secret_key';
+        return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    private function webhook_secret_hash(): string {
+        $field = $this->is_test_mode() ? 'test_webhook_secret_hash' : 'live_webhook_secret_hash';
+        return trim((string)($this->settings[$field] ?? ''));
+    }
+
+    private function api_request(string $endpoint, array $body = array(), string $method = 'POST') {
+        $key = $this->secret_key();
+        if ('' === $key) return new WP_Error('flutterwave_missing_secret', __('Flutterwave secret key is not configured.', 'gabata-wpss-extensions'));
+        $args = array(
+            'method' => strtoupper($method),
+            'timeout' => 30,
+            'headers' => array('Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json', 'Accept' => 'application/json'),
+        );
+        if ('GET' !== strtoupper($method)) $args['body'] = wp_json_encode($body);
+        $response = wp_remote_request(self::API . ltrim($endpoint, '/'), $args);
+        if (is_wp_error($response)) return $response;
+        $code = (int)wp_remote_retrieve_response_code($response);
+        $decoded = json_decode((string)wp_remote_retrieve_body($response), true);
+        if ($code < 200 || $code >= 300 || !is_array($decoded)) {
+            return new WP_Error('flutterwave_api_error', sprintf(__('Flutterwave API request failed (HTTP %d).', 'gabata-wpss-extensions'), $code));
+        }
+        return $decoded;
+    }
+}
