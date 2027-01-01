@@ -349,8 +349,23 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('Flutterwave refund webhook is missing its refund ID.', 'gabata-wpss-extensions'));
         }
         $stored = FlutterwaveRefundStore::find_by_provider_id($refund_id, $environment);
+        if (false === $stored) {
+            return array('success' => false, 'retryable' => true, 'error' => __('GABATA could not query the local Flutterwave refund ledger. Retry this webhook.', 'gabata-wpss-extensions'));
+        }
+        if (null === $stored) {
+            $event_tx = sanitize_text_field((string)($data['TransactionId'] ?? $data['transaction_id'] ?? $data['tx_id'] ?? ''));
+            $event_flw_ref = sanitize_text_field((string)($data['FlwRef'] ?? $data['flw_ref'] ?? ''));
+            $event_amount = (float)($data['AmountRefunded'] ?? $data['amount_refunded'] ?? 0);
+            $event_minor = (int)round($event_amount * 100);
+            if ('' !== $event_tx && '' !== $event_flw_ref && $event_minor > 0) {
+                $stored = FlutterwaveRefundStore::find_unbound_attempt($event_tx, $environment, $event_flw_ref, $event_minor);
+                if (false === $stored) {
+                    return array('success' => false, 'retryable' => true, 'error' => __('GABATA could not query unbound Flutterwave refund attempts. Retry this webhook.', 'gabata-wpss-extensions'));
+                }
+            }
+        }
         if (!is_array($stored)) {
-            return array('success' => false, 'retryable' => true, 'error' => __('No matching local Flutterwave refund attempt was found. WP Sell Services was not changed.', 'gabata-wpss-extensions'));
+            return array('success' => false, 'retryable' => true, 'error' => __('No unique local Flutterwave refund attempt matched this webhook. WP Sell Services was not changed.', 'gabata-wpss-extensions'));
         }
         $transaction_id = (string)$stored['transaction_id'];
         if (!FlutterwaveRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
