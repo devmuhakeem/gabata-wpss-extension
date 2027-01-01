@@ -142,14 +142,19 @@ final class FlutterwaveRefundStore {
                     updated_at = %s
                 WHERE refund_reference = %s AND environment = %s";
         $args = array($status, $provider_id, $provider_id, $provider_ref, $provider_ref, current_time('mysql', true), $reference, $environment);
-        if ('processed' !== $status) $sql .= " AND status <> 'processed'";
-        if ('failed' !== $status) $sql .= " AND status <> 'failed'";
+        // Both outcomes are terminal. A delayed webhook or duplicate event may
+        // repeat the same outcome, but must never flip processed <-> failed.
+        if (in_array($status, array('processed', 'failed'), true)) {
+            $sql .= " AND (status NOT IN ('processed','failed') OR status = %s)";
+            $args[] = $status;
+        } else {
+            $sql .= " AND status NOT IN ('processed','failed')";
+        }
         $updated = $wpdb->query($wpdb->prepare($sql, $args));
         if (false === $updated) return false;
         $row = self::find_by_reference($reference, $environment);
         if (!is_array($row)) return false;
-        $persisted = (string)($row['status'] ?? '');
-        return $persisted === $status || in_array($persisted, array('processed','failed'), true);
+        return (string)($row['status'] ?? '') === $status;
     }
 
     public static function bind_wpss_order(string $reference, string $environment, int $order_id): bool {
