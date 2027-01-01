@@ -100,6 +100,25 @@ final class FlutterwaveRefundStore {
         return is_array($row) ? $row : null;
     }
 
+    /**
+     * Recover a refund webhook whose initiation response was lost. Match only
+     * one unbound initiating row by the original payment identity and amount.
+     */
+    public static function find_unbound_attempt(string $transaction_id, string $environment, string $provider_ref, int $amount_minor): array|false|null {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM " . self::table() . "
+             WHERE transaction_id = %s AND environment = %s
+             AND flutterwave_refund_id = '' AND flutterwave_ref = ''
+             AND amount_minor = %d AND status = 'initiating'
+             ORDER BY id DESC LIMIT 2",
+            $transaction_id, $environment, $amount_minor
+        ), ARRAY_A);
+        if (!is_array($rows) || !empty($wpdb->last_error)) return false;
+        if (1 !== count($rows)) return null;
+        return $rows[0];
+    }
+
     public static function processed_total_minor(string $transaction_id, string $environment): ?int {
         global $wpdb;
         $amount = $wpdb->get_var($wpdb->prepare(
