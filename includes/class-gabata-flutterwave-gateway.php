@@ -81,13 +81,16 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             return array('success' => false, 'error' => __('A valid WPSS customer email is required.', 'gabata-wpss-extensions'));
         }
         $reference = 'gabata_fw_' . strtolower(wp_generate_uuid4());
+        $wpss_metadata = $metadata;
+        $wpss_metadata['amount'] = number_format($amount, 2, '.', '');
+        $wpss_metadata['merchant_reference'] = $reference;
         $payload = array(
             'tx_ref' => $reference,
             'amount' => number_format($amount, 2, '.', ''),
             'currency' => 'NGN',
             'redirect_url' => add_query_arg('wpss_flutterwave_return', $reference, home_url('/')),
             'customer' => array('email' => $customer->user_email, 'name' => $customer->display_name),
-            'meta' => array('integration' => 'gabata-wpss-extensions', 'wpss' => $metadata),
+            'meta' => array('integration' => 'gabata-wpss-extensions', 'wpss' => $wpss_metadata),
             'customizations' => array('title' => get_bloginfo('name'), 'description' => __('WP Sell Services payment', 'gabata-wpss-extensions')),
         );
         $response = $this->api_request('payments', $payload);
@@ -119,6 +122,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             || !is_array($meta)
             || (int)($meta['customer_id'] ?? 0) <= 0
             || !preg_match('/^gabata_fw_[a-f0-9-]{36}$/i', (string)($data['tx_ref'] ?? ''))
+            || !hash_equals((string)($meta['merchant_reference'] ?? ''), (string)($data['tx_ref'] ?? ''))
             || 'NGN' !== strtoupper((string)($data['currency'] ?? ''))
             || $amount <= 0
             || $expected <= 0
@@ -207,6 +211,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         if (!is_string($raw)) { wp_safe_redirect(home_url('/')); exit; }
         $verified = $this->process_payment(sanitize_text_field(wp_unslash($raw)));
         if (!empty($verified['success'])
+            && hash_equals(sanitize_text_field(wp_unslash((string)$_GET['wpss_flutterwave_return'])), (string)$verified['transaction_reference'])
             && (int)($verified['metadata']['customer_id'] ?? 0) === get_current_user_id()
             && is_user_logged_in()) {
             $this->settle_verified_payment($verified);
