@@ -294,7 +294,7 @@ namespace {
     }
 
     $flutterwave_store = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveRefundStore::class);
-    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_by_reference', 'find_by_provider_id', 'find_active', 'processed_total_minor', 'create', 'update', 'bind_wpss_order') as $method) {
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_by_reference', 'find_by_provider_id', 'find_unbound_attempt', 'find_active', 'processed_total_minor', 'create', 'update', 'bind_wpss_order') as $method) {
         if (!$flutterwave_store->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund-store method: ' . $method);
     }
     $flutterwave_store_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-refund-store.php');
@@ -319,7 +319,7 @@ namespace {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
     }
     $flutterwave_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
-    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave request was sent', 'transactions/\' . rawurlencode($transaction_id) . \'/refund', 'wpss_gateway_refund_received') as $required) {
+    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave request was sent', 'transactions/\' . rawurlencode($transaction_id) . \'/refund', 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
         if (strpos($flutterwave_source, $required) === false) throw new \RuntimeException('Flutterwave verification or fail-closed refund safeguard is missing: ' . $required);
     }
     $bootstrap_source = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
