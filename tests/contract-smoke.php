@@ -302,6 +302,14 @@ namespace {
         if (strpos($flutterwave_store_source, $required) === false) throw new \RuntimeException('Flutterwave refund ledger is missing a persistence or idempotency safeguard: ' . $required);
     }
 
+    foreach (array('verify_refund', 'normalize_refund_status') as $method) {
+        if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund verification method: ' . $method);
+    }
+    $flutterwave_gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
+    foreach (array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-preauth', "'completed'") as $required) {
+        if (strpos($flutterwave_gateway_source, $required) === false) throw new \RuntimeException('Flutterwave refund final-status mapping is incomplete: ' . $required);
+    }
+
     $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
     if (!$flutterwave->isInstantiable()) throw new \RuntimeException('Flutterwave gateway is not instantiable.');
     foreach (array('init', 'create_payment', 'process_payment', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback') as $method) {
