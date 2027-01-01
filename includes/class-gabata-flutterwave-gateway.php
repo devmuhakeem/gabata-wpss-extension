@@ -276,6 +276,10 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             if ($original_minor <= 0 || $refund_minor <= 0 || ($processed_minor + $refund_minor) > $original_minor) {
                 return array('success' => false, 'error' => __('Refund amount must be positive and cannot exceed the remaining verified transaction balance.', 'gabata-wpss-extensions'));
             }
+            // Flutterwave's refund API enforces a NGN 100 minimum.
+            if ($refund_minor < 10000) {
+                return array('success' => false, 'error' => __('Flutterwave refunds must be at least NGN 100. No refund request was submitted.', 'gabata-wpss-extensions'));
+            }
             $reference = 'gabata_fw_refund_' . strtolower(wp_generate_uuid4());
             if (!FlutterwaveRefundStore::create(array(
                 'transaction_id' => $transaction_id,
@@ -525,6 +529,26 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     public function render_payment_form(float $amount, string $currency, int $order_id): string {
         if (!$this->is_enabled() || !$this->supports_currency($currency)) return '';
         return '<div class="wpss-flutterwave-payment"><p>' . esc_html__('You will be redirected to Flutterwave to complete your payment securely.', 'gabata-wpss-extensions') . '</p></div>';
+    }
+
+    /** Sum the WPSS refund ledger for every order attached to this charge. */
+    private function get_wpss_recorded_refund_minor(string $transaction_id): ?int {
+        global $wpdb;
+        $table = $wpdb->prefix . 'wpss_orders';
+        $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+        if ($exists !== $table || !empty($wpdb->last_error)) {
+            return null;
+        }
+        $amount = $wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(refunded_amount), 0) FROM {$table}
+             WHERE transaction_id = %s AND payment_method = %s",
+            $transaction_id,
+            self::ID
+        ));
+        if (null === $amount || !empty($wpdb->last_error)) {
+            return null;
+        }
+        return (int)round((float)$amount * 100);
     }
 
     private function secret_key(): string {
