@@ -6,7 +6,7 @@ namespace {
     function get_option($key, $default = false) { return $default; }
     function __($text, $domain = null) { return $text; }
     function current_time($type, $gmt = false) { return '2026-12-29 00:00:00'; }
-    function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\\-]/', '', (string)$value)); }
+    function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\-]/', '', (string)$value)); }
     function sanitize_text_field($value) { return trim(strip_tags((string)$value)); }
 
     final class RefundStoreTestDb {
@@ -276,7 +276,7 @@ namespace {
     $plugin_header = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
     $readme = file_get_contents(__DIR__ . '/../readme.txt');
     $workflow = file_get_contents(__DIR__ . '/../.github/workflows/php-checks.yml');
-    if (!preg_match('/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m', $plugin_header, $version_match)) {
+    if (!preg_match('/^\s*\* Version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m', $plugin_header, $version_match)) {
         throw new \RuntimeException('Plugin header version is missing or invalid.');
     }
     $plugin_version = $version_match[1];
@@ -305,7 +305,7 @@ namespace {
         throw new \RuntimeException('Flutterwave refund terminal outcomes must not be reversed by delayed or duplicate events.');
     }
 
-    $flutterwave = new \ReflectionClass(\GABATA\\WPSS\\Gateways\\FlutterwaveGateway::class);
+    $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
     foreach (array('verify_refund', 'normalize_refund_status') as $method) {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund verification method: ' . $method);
     }
@@ -314,7 +314,6 @@ namespace {
         if (strpos($flutterwave_gateway_source, $required) === false) throw new \RuntimeException('Flutterwave refund final-status mapping is incomplete: ' . $required);
     }
 
-    $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
     if (!$flutterwave->isInstantiable()) throw new \RuntimeException('Flutterwave gateway is not instantiable.');
     foreach (array('init', 'create_payment', 'process_payment', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback') as $method) {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
