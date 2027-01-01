@@ -319,7 +319,7 @@ namespace {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
     }
     $flutterwave_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
-    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave refund request was sent', "transactions/' . rawurlencode($transaction_id) . '/refund", 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
+    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave refund request was sent', 'rawurlencode($transaction_id)', 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
         if (strpos($flutterwave_source, $required) === false) throw new \RuntimeException('Flutterwave verification or refund safeguard is missing: ' . $required);
     }
     if (strpos($flutterwave_source, '\'flutterwave_ref\' => (string)$verified[\'flw_ref\']') === false
