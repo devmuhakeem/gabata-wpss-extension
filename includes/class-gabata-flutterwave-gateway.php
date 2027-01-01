@@ -41,6 +41,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     public function init(): void {
         FlutterwaveRefundStore::maybe_install();
         add_action('admin_init', array($this, 'register_settings'));
+        add_action('wpss_gateway_settings_flutterwave', array($this, 'render_settings_fields'));
         add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
         add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
         add_action('wpss_payment_callback_flutterwave', array($this, 'handle_webhook_callback'));
@@ -64,6 +65,14 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             'default' => array(),
             'sanitize_callback' => array($this, 'sanitize_settings'),
         ));
+    }
+
+    /** Render Flutterwave fields inside the WPSS Payments settings card. */
+    public function render_settings_fields(): void {
+        $fields = $this->get_settings_fields();
+        echo '<table class="form-table">';
+        $this->render_settings_rows(self::OPTION, $this->settings, $fields);
+        echo '</table>';
     }
 
     public function sanitize_settings($input): array {
