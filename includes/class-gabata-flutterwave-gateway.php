@@ -25,6 +25,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     private const API = 'https://api.flutterwave.com/v3/';
     private array $settings;
     private int $pending_refund_order_id = 0;
+    private int $pending_refund_order_id = 0;
 
     public function __construct() {
         $value = get_option(self::OPTION, array());
@@ -41,6 +42,8 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     public function init(): void {
         FlutterwaveRefundStore::maybe_install();
         add_action('admin_init', array($this, 'register_settings'));
+        add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
+        add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
         add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
         add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
         add_action('wpss_payment_callback_flutterwave', array($this, 'handle_webhook_callback'));
@@ -240,105 +243,89 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
      * completed customer refund; WPSS is updated only by a verified final event.
      */
     public function process_refund(string $transaction_id, ?float $amount = null, string $reason = ''): array {
-        $transaction_id = trim($transaction_id);
         $environment = $this->is_test_mode() ? 'test' : 'live';
-        $order_id = $this->pending_refund_order_id;
+        $wpss_order_id = $this->pending_refund_order_id;
         $this->pending_refund_order_id = 0;
         if ('' === $transaction_id || !ctype_digit($transaction_id) || (int)$transaction_id <= 0) {
-            return array('success' => false, 'error' => __('Invalid Flutterwave transaction ID. No refund was submitted.', 'gabata-wpss-extensions'));
+            return array('success' => false, 'error' => __('Invalid Flutterwave transaction ID.', 'gabata-wpss-extensions'));
         }
         if (!FlutterwaveRefundStore::acquire_transaction_lock($transaction_id, $environment)) {
-            return array('success' => false, 'status' => 'processing', 'error' => __('Another refund operation is already being reconciled for this Flutterwave transaction. Wait before trying again.', 'gabata-wpss-extensions'));
+            return array('success' => false, 'status' => 'processing', 'error' => __('Another refund operation is already being processed for this Flutterwave transaction. Wait for reconciliation; do not retry.', 'gabata-wpss-extensions'));
         }
         try {
+            $verified = $this->process_payment($transaction_id);
+            if (empty($verified['success']) || '' === (string)($verified['flw_ref'] ?? '')) {
+                return array('success' => false, 'error' => (string)($verified['error'] ?? __('The original Flutterwave payment reference could not be verified. No refund was submitted.', 'gabata-wpss-extensions')));
+            }
+            $original_minor = (int)round((float)$verified['amount'] * 100);
             $processed_minor = FlutterwaveRefundStore::processed_total_minor($transaction_id, $environment);
-            $wpss_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
-            if (null === $processed_minor || null === $wpss_minor || $processed_minor !== $wpss_minor) {
-                return array('success' => false, 'status' => 'reconciliation-pending', 'error' => __('The Flutterwave refund ledger and WP Sell Services refund total could not be reconciled. No new refund was submitted.', 'gabata-wpss-extensions'));
+            $wp_recorded_minor = $this->get_wpss_recorded_refund_minor($transaction_id);
+            if (null === $processed_minor || null === $wp_recorded_minor || $processed_minor !== $wp_recorded_minor) {
+                return array('success' => false, 'status' => 'reconciliation-pending', 'error' => __('The GABATA refund ledger and WP Sell Services refund total could not be reconciled. No refund was submitted.', 'gabata-wpss-extensions'));
             }
             $active = FlutterwaveRefundStore::find_active($transaction_id, $environment);
             if (false === $active) {
-                return array('success' => false, 'status' => 'reconciliation-pending', 'error' => __('GABATA could not reliably check for an existing Flutterwave refund. No new refund was submitted.', 'gabata-wpss-extensions'));
+                return array('success' => false, 'status' => 'reconciliation-pending', 'error' => __('GABATA could not check for an existing Flutterwave refund. No new request was submitted.', 'gabata-wpss-extensions'));
             }
             if (is_array($active)) {
-                return array('success' => false, 'status' => (string)$active['status'], 'refund_id' => (string)$active['refund_reference'], 'error' => __('A refund attempt already exists for this transaction. Wait for Flutterwave confirmation; do not submit another request.', 'gabata-wpss-extensions'));
+                return array('success' => false, 'status' => (string)$active['status'], 'refund_id' => (string)$active['refund_reference'], 'error' => __('A Flutterwave refund is already unresolved for this transaction. Reconcile it before submitting another request.', 'gabata-wpss-extensions'));
             }
-
-            $original = $this->process_payment($transaction_id);
-            if (empty($original['success'])) {
-                return array('success' => false, 'error' => (string)($original['error'] ?? __('The original Flutterwave payment could not be verified. No refund was submitted.', 'gabata-wpss-extensions')));
+            $refund_minor = null === $amount ? ($original_minor - $processed_minor) : (int)round($amount * 100);
+            if ($original_minor <= 0 || $refund_minor <= 0 || ($processed_minor + $refund_minor) > $original_minor) {
+                return array('success' => false, 'error' => __('Refund amount must be positive and cannot exceed the remaining verified transaction balance.', 'gabata-wpss-extensions'));
             }
-            $flw_ref = (string)($original['flw_ref'] ?? '');
-            $original_amount_minor = (int)round((float)$original['amount'] * 100);
-            $refund_minor = null === $amount
-                ? ($original_amount_minor - $processed_minor)
-                : (int)round($amount * 100);
-            if ('' === $flw_ref || $original_amount_minor <= 0 || $refund_minor < 10000
-                || ($processed_minor + $refund_minor) > $original_amount_minor
-                || abs(($refund_minor / 100) - (null === $amount ? $refund_minor / 100 : (float)$amount)) > 0.00001) {
-                return array('success' => false, 'error' => __('The requested refund must be at least NGN 100, use whole-naira precision, and not exceed the verified remaining transaction balance. No refund was submitted.', 'gabata-wpss-extensions'));
-            }
-
-            $reference = 'gabata_fw_ref_' . substr(hash('sha256', wp_generate_uuid4() . '|' . $transaction_id . '|' . $environment), 0, 32);
+            $reference = 'gabata_fw_refund_' . strtolower(wp_generate_uuid4());
             if (!FlutterwaveRefundStore::create(array(
                 'transaction_id' => $transaction_id,
-                'transaction_reference' => (string)$original['transaction_reference'],
+                'transaction_reference' => (string)$verified['transaction_reference'],
                 'refund_reference' => $reference,
-                'wpss_order_id' => $order_id,
+                'wpss_order_id' => $wpss_order_id,
                 'amount_minor' => $refund_minor,
                 'environment' => $environment,
             ))) {
-                return array('success' => false, 'error' => __('The refund attempt could not be recorded safely. No Flutterwave request was sent.', 'gabata-wpss-extensions'));
+                return array('success' => false, 'error' => __('Could not save the refund attempt safely. No Flutterwave refund request was sent.', 'gabata-wpss-extensions'));
             }
-
-            $comment = sanitize_text_field($reason);
-            if ('' === $comment) $comment = 'WP Sell Services refund ' . $reference;
-            $response = $this->api_request('transactions/' . rawurlencode($transaction_id) . '/refund', array(
-                'amount' => (int)($refund_minor / 100),
-                'comments' => substr($comment, 0, 200),
-            ));
+            $reason = substr(sanitize_text_field($reason), 0, 255);
+            $payload = array('amount' => number_format($refund_minor / 100, 2, '.', ''));
+            if ('' !== $reason) $payload['comments'] = $reason;
+            $response = $this->api_request('transactions/' . rawurlencode($transaction_id) . '/refund', $payload);
             if (is_wp_error($response)) {
-                // The POST may have reached Flutterwave despite a timeout. Keep
-                // the local attempt active and never blindly retry this request.
-                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => __('Flutterwave did not return a confirmed response. The attempt is held to prevent a duplicate refund; reconcile it in Flutterwave before retrying.', 'gabata-wpss-extensions'));
+                // The provider may have accepted the POST before the connection failed.
+                // Keep the attempt active; never blindly submit a second refund.
+                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => sprintf(__('Flutterwave did not confirm the refund response (%s). The attempt is held to prevent duplicate submission; reconcile it in Flutterwave before retrying.', 'gabata-wpss-extensions'), $response->get_error_message()));
             }
-            $refund = $response['data'] ?? array();
-            $refund_id = (string)($refund['id'] ?? '');
-            $returned_tx = (string)($refund['tx_id'] ?? $refund['transaction_id'] ?? '');
-            $returned_flw_ref = (string)($refund['flw_ref'] ?? '');
-            $returned_minor = (int)round((float)($refund['amount_refunded'] ?? 0) * 100);
+            $data = is_array($response['data'] ?? null) ? $response['data'] : array();
+            $provider_id = (string)($data['id'] ?? '');
+            $returned_tx_id = (string)($data['tx_id'] ?? $data['transaction_id'] ?? '');
+            $returned_flw_ref = (string)($data['flw_ref'] ?? '');
+            $returned_amount = (float)($data['amount_refunded'] ?? $data['AmountRefunded'] ?? 0);
+            $returned_minor = (int)round($returned_amount * 100);
             if ('success' !== strtolower((string)($response['status'] ?? ''))
-                || !ctype_digit($refund_id) || (int)$refund_id <= 0
-                || !hash_equals($transaction_id, $returned_tx)
-                || '' === $returned_flw_ref || !hash_equals($flw_ref, $returned_flw_ref)
+                || '' === $provider_id || !ctype_digit($provider_id)
+                || !hash_equals($transaction_id, $returned_tx_id)
+                || '' === $returned_flw_ref || !hash_equals((string)$verified['flw_ref'], $returned_flw_ref)
                 || $returned_minor !== $refund_minor) {
-                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => __('Flutterwave returned an unverified refund response. The attempt remains locked for reconciliation; no duplicate request should be sent.', 'gabata-wpss-extensions'));
+                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => __('Flutterwave returned refund details that did not match the stored transaction, original payment reference and amount. The attempt remains held for review.', 'gabata-wpss-extensions'));
             }
-            $status = $this->normalize_refund_status((string)($refund['status'] ?? ''));
-            if ('unknown' === $status
-                || !FlutterwaveRefundStore::update($reference, $environment, $status, $refund_id, $returned_flw_ref)) {
-                return array('success' => false, 'status' => 'needs-attention', 'refund_id' => $reference, 'error' => __('Flutterwave refund details could not be safely persisted. Administrator reconciliation is required.', 'gabata-wpss-extensions'));
+            $provider_status = strtolower((string)($data['status'] ?? ''));
+            $status = $this->normalize_refund_status($provider_status);
+            if ('unknown' === $status || !FlutterwaveRefundStore::update($reference, $environment, $status, $provider_id, $returned_flw_ref)) {
+                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => __('Flutterwave returned an unknown refund status or GABATA could not persist it. The attempt remains held for review.', 'gabata-wpss-extensions'));
+            }
+            $stored = FlutterwaveRefundStore::find_by_reference($reference, $environment);
+            if (!is_array($stored) || (string)$stored['status'] !== $status) {
+                return array('success' => false, 'status' => 'initiating', 'refund_id' => $reference, 'error' => __('GABATA could not confirm the saved Flutterwave refund status. The attempt remains held for review.', 'gabata-wpss-extensions'));
             }
             if ('processed' === $status) {
-                return array('success' => true, 'manual' => false, 'refund_id' => $reference, 'transaction_id' => $reference, 'status' => 'processed', 'amount' => $refund_minor / 100, 'currency' => 'NGN', 'message' => __('Flutterwave confirmed the refund as completed.', 'gabata-wpss-extensions'));
+                return array('success' => true, 'manual' => false, 'refund_id' => $reference, 'refund_reference' => $reference, 'transaction_id' => $transaction_id, 'status' => 'processed', 'amount' => $refund_minor / 100, 'currency' => 'NGN');
             }
-            return array('success' => false, 'manual' => false, 'status' => $status, 'refund_id' => $reference, 'error' => __('Flutterwave accepted the refund request, but it is not yet confirmed as paid to the customer. WP Sell Services will only be updated after a verified final refund status.', 'gabata-wpss-extensions'));
+            $message = 'failed' === $status
+                ? __('Flutterwave reports that the refund failed. WP Sell Services has not been marked refunded.', 'gabata-wpss-extensions')
+                : __('Flutterwave accepted the refund request, but it is not finally paid out. WP Sell Services will only be updated after final refund confirmation.', 'gabata-wpss-extensions');
+            return array('success' => false, 'manual' => false, 'status' => $status, 'refund_id' => $reference, 'refund_reference' => $reference, 'error' => $message);
         } finally {
             FlutterwaveRefundStore::release_transaction_lock($transaction_id, $environment);
         }
-    }
-
-    private function get_wpss_recorded_refund_minor(string $transaction_id): ?int {
-        global $wpdb;
-        $table = $wpdb->prefix . 'wpss_orders';
-        $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
-        if ($exists !== $table || !empty($wpdb->last_error)) return null;
-        $amount = $wpdb->get_var($wpdb->prepare(
-            "SELECT COALESCE(SUM(refunded_amount), 0) FROM {$table} WHERE transaction_id = %s AND payment_method = %s",
-            $transaction_id, self::ID
-        ));
-        if (null === $amount || !empty($wpdb->last_error)) return null;
-        return (int)round((float)$amount * 100);
     }
 
     public function handle_webhook(array $payload): array {
