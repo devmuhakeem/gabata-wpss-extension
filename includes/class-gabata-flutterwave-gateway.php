@@ -25,7 +25,6 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     private const API = 'https://api.flutterwave.com/v3/';
     private array $settings;
     private int $pending_refund_order_id = 0;
-    private int $pending_refund_order_id = 0;
 
     public function __construct() {
         $value = get_option(self::OPTION, array());
