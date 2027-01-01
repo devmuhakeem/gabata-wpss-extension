@@ -320,11 +320,11 @@ namespace {
     }
 
     $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
-    foreach (array('verify_refund', 'normalize_refund_status') as $method) {
+    foreach (array('verify_refund', 'normalize_refund_status', 'get_wpss_recorded_refund_minor') as $method) {
         if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund verification method: ' . $method);
     }
     $flutterwave_gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
-    foreach (array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-preauth', "'completed'") as $required) {
+    foreach (array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-preauth', "'completed'", 'Flutterwave refunds must be at least NGN 100', 'SUM(refunded_amount)') as $required) {
         if (strpos($flutterwave_gateway_source, $required) === false) throw new \RuntimeException('Flutterwave refund final-status mapping is incomplete: ' . $required);
     }
 
