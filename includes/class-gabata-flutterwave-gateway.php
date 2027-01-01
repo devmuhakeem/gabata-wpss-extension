@@ -195,7 +195,12 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
 
     private function normalize_refund_status(string $status): string {
         $status = strtolower(trim($status));
-        if (in_array($status, array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-offline', 'completed-preauth'), true)) {
+        if ('completed-offline' === $status) {
+            // Offline handling is not independently verifiable through the
+            // provider's refund rail; require administrator reconciliation.
+            return 'needs-attention';
+        }
+        if (in_array($status, array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-preauth'), true)) {
             return 'processed';
         }
         if (in_array($status, array('completed', 'processing', 'pending-momo', 'pending-bank-transfer', 'pending-mpgs', 'pending'), true)) {
