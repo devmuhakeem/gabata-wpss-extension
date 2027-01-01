@@ -278,6 +278,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             if (!FlutterwaveRefundStore::create(array(
                 'transaction_id' => $transaction_id,
                 'transaction_reference' => (string)$verified['transaction_reference'],
+                'flutterwave_ref' => (string)$verified['flw_ref'],
                 'refund_reference' => $reference,
                 'wpss_order_id' => $wpss_order_id,
                 'amount_minor' => $refund_minor,
