@@ -427,7 +427,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             }
             do_action('wpss_gateway_refund_received', self::ID, $transaction_id, $amount, $context);
             return true;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             wpss_log('Flutterwave refund reconciliation could not acquire or dispatch WPSS refund locks: ' . $e->getMessage(), 'error');
             return false;
         } finally {
