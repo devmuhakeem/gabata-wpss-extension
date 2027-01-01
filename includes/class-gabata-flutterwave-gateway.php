@@ -138,6 +138,9 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             'success' => true,
             'transaction_id' => (string)$data['id'],
             'transaction_reference' => (string)$data['tx_ref'],
+            // Flutterwave's flw_ref identifies the original payment in refund
+            // records; preserve it separately from the merchant tx_ref.
+            'flw_ref' => (string)($data['flw_ref'] ?? ''),
             'amount' => $amount,
             'currency' => 'NGN',
             'metadata' => $meta,
