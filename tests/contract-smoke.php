@@ -90,6 +90,7 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-admin.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
+    require_once __DIR__ . '/../includes/class-gabata-flutterwave-gateway.php';
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, 'if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id())') === false
@@ -291,5 +292,18 @@ namespace {
     if (strpos($workflow, 'gabata-wpss-extension-v0.2.7.zip') !== false) {
         throw new \RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
     }
+
+    $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
+    if (!$flutterwave->isInstantiable()) throw new \RuntimeException('Flutterwave gateway is not instantiable.');
+    foreach (array('init', 'create_payment', 'process_payment', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback') as $method) {
+        if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
+    }
+    $flutterwave_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
+    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', 'settle_from_metadata', 'No refund request was sent') as $required) {
+        if (strpos($flutterwave_source, $required) === false) throw new \RuntimeException('Flutterwave verification or fail-closed refund safeguard is missing: ' . $required);
+    }
+    $bootstrap_source = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
+    if (strpos($bootstrap_source, 'FlutterwaveGateway') !== false) throw new \RuntimeException('Flutterwave must remain unregistered until refund reconciliation is complete.');
+
     echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }
