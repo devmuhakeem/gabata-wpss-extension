@@ -3,10 +3,22 @@
 namespace {
     define('ABSPATH', __DIR__);
     define('ARRAY_A', 'ARRAY_A');
-    function get_option($key, $default = false) { return $default; }
+    function get_option($key, $default = false) {
+        if ('wpss_flutterwave_settings' === $key) return array('enabled' => 1, 'test_mode' => 1, 'test_secret_key' => 'sk_test_runtime', 'test_webhook_secret_hash' => 'whsec_runtime');
+        return $default;
+    }
+    function is_wp_error($value) { return $value instanceof \WP_Error; }
+    function wp_json_encode($value) { return json_encode($value); }
+    function wp_remote_request($url, $args = array()) {
+        $GLOBALS['flutterwave_http_requests'][] = array($url, $args);
+        if (empty($GLOBALS['flutterwave_http_queue'])) return new \WP_Error('no_mock', 'No mocked Flutterwave response.');
+        return array('response' => array('code' => 200), 'body' => json_encode(array_shift($GLOBALS['flutterwave_http_queue'])));
+    }
+    function wp_remote_retrieve_response_code($response) { return (int)($response['response']['code'] ?? 0); }
+    function wp_remote_retrieve_body($response) { return (string)($response['body'] ?? ''); }
     function __($text, $domain = null) { return $text; }
     function current_time($type, $gmt = false) { return '2026-12-29 00:00:00'; }
-    function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\\-]/', '', (string)$value)); }
+    function sanitize_key($value) { return strtolower(preg_replace('/[^a-z0-9_\-]/', '', (string)$value)); }
     function sanitize_text_field($value) { return trim(strip_tags((string)$value)); }
 
     final class RefundStoreTestDb {
@@ -51,6 +63,8 @@ namespace {
             return 1;
         }
     }
+    $GLOBALS['flutterwave_http_queue'] = array();
+    $GLOBALS['flutterwave_http_requests'] = array();
     class WP_Error { public function __construct(...$args) {} }
     class WP_REST_Response { public function __construct(...$args) {} }
 }
@@ -90,6 +104,7 @@ namespace {
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-store.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-refund-admin.php';
     require_once __DIR__ . '/../includes/class-gabata-paystack-gateway.php';
+    require_once __DIR__ . '/../includes/class-gabata-flutterwave-gateway.php';
 
     $gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-paystack-gateway.php');
     if (strpos($gateway_source, 'if (!is_user_logged_in() || $verified_customer_id !== get_current_user_id())') === false
@@ -275,7 +290,7 @@ namespace {
     $plugin_header = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
     $readme = file_get_contents(__DIR__ . '/../readme.txt');
     $workflow = file_get_contents(__DIR__ . '/../.github/workflows/php-checks.yml');
-    if (!preg_match('/^\\s*\\* Version:\\s*([0-9]+\\.[0-9]+\\.[0-9]+)/m', $plugin_header, $version_match)) {
+    if (!preg_match('/^\s*\* Version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m', $plugin_header, $version_match)) {
         throw new \RuntimeException('Plugin header version is missing or invalid.');
     }
     $plugin_version = $version_match[1];
@@ -291,5 +306,76 @@ namespace {
     if (strpos($workflow, 'gabata-wpss-extension-v0.2.7.zip') !== false) {
         throw new \RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
     }
+
+    $flutterwave_store = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveRefundStore::class);
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_by_reference', 'find_by_provider_id', 'find_unbound_attempt', 'find_active', 'processed_total_minor', 'create', 'update', 'bind_wpss_order') as $method) {
+        if (!$flutterwave_store->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund-store method: ' . $method);
+    }
+    $flutterwave_store_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-refund-store.php');
+    foreach (array('gabata_flutterwave_refunds', 'environment_refund', 'flutterwave_refund_id', "status = 'processed'", 'GET_LOCK', 'RELEASE_LOCK') as $required) {
+        if (strpos($flutterwave_store_source, $required) === false) throw new \RuntimeException('Flutterwave refund ledger is missing a persistence or idempotency safeguard: ' . $required);
+    }
+    if (strpos($flutterwave_store_source, "status NOT IN ('processed','failed')") === false) {
+        throw new \RuntimeException('Flutterwave refund terminal outcomes must not be reversed by delayed or duplicate events.');
+    }
+
+    $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
+    foreach (array('verify_refund', 'normalize_refund_status', 'get_wpss_recorded_refund_minor') as $method) {
+        if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund verification method: ' . $method);
+    }
+    $flutterwave_gateway_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
+    foreach (array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-preauth', "'completed'", 'Flutterwave refunds must be at least NGN 100', 'SUM(refunded_amount)') as $required) {
+        if (strpos($flutterwave_gateway_source, $required) === false) throw new \RuntimeException('Flutterwave refund final-status mapping is incomplete: ' . $required);
+    }
+
+    $flutterwave_instance = new \GABATA\WPSS\Gateways\FlutterwaveGateway();
+    $GLOBALS['flutterwave_http_queue'] = array();
+    $GLOBALS['flutterwave_http_requests'] = array();
+    $normalize_refund = $flutterwave->getMethod('normalize_refund_status');
+    $normalize_refund->setAccessible(true);
+    foreach (array('completed' => 'processing', 'completed-momo' => 'processed', 'completed-bank-transfer' => 'processed', 'failed' => 'failed') as $provider_status => $expected_status) {
+        if ($normalize_refund->invoke($flutterwave_instance, $provider_status) !== $expected_status) {
+            throw new \RuntimeException('Flutterwave refund status mapping failed for ' . $provider_status);
+        }
+    }
+    $GLOBALS['flutterwave_http_queue'][] = array('status' => 'success', 'data' => array(
+        'id' => '9001', 'tx_id' => '456', 'flw_ref' => 'original_flw_ref',
+        'amount_refunded' => 100, 'status' => 'completed'
+    ));
+    $refund_check = $flutterwave_instance->verify_refund('9001', '456', 'original_flw_ref', 10000);
+    if (empty($refund_check['success']) || 'processing' !== ($refund_check['status'] ?? '')) {
+        throw new \RuntimeException('Flutterwave refund verification must treat generic completed as pending disbursement.');
+    }
+    $last_http = end($GLOBALS['flutterwave_http_requests']);
+    if (false === strpos((string)$last_http[0], '/refunds/9001') || 'GET' !== ($last_http[1]['method'] ?? '')) {
+        throw new \RuntimeException('Flutterwave refund verification must fetch the authoritative provider refund record.');
+    }
+    $GLOBALS['flutterwave_http_queue'][] = array('status' => 'success', 'data' => array(
+        'id' => '9002', 'tx_id' => '456', 'flw_ref' => 'different_ref',
+        'amount_refunded' => 100, 'status' => 'completed-momo'
+    ));
+    $mismatch = $flutterwave_instance->verify_refund('9002', '456', 'original_flw_ref', 10000);
+    if (!empty($mismatch['success'])) throw new \RuntimeException('Flutterwave refund verification must reject an original-payment reference mismatch.');
+
+    if (!$flutterwave->isInstantiable()) throw new \RuntimeException('Flutterwave gateway is not instantiable.');
+    foreach (array('init', 'create_payment', 'process_payment', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback') as $method) {
+        if (!$flutterwave->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave method: ' . $method);
+    }
+    $flutterwave_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-gateway.php');
+    foreach (array('transactions/', '/verify', 'HTTP_VERIF_HASH', 'hash_equals', 'merchant_reference', "'flw_ref' =>", 'settle_from_metadata', 'No Flutterwave refund request was sent', 'rawurlencode($transaction_id)', 'find_unbound_attempt', 'wpss_gateway_refund_received') as $required) {
+        if (strpos($flutterwave_source, $required) === false) throw new \RuntimeException('Flutterwave verification or refund safeguard is missing: ' . $required);
+    }
+    if (strpos($flutterwave_source, '\'flutterwave_ref\' => (string)$verified[\'flw_ref\']') === false
+        || substr_count($flutterwave_source, "wpss_pre_process_gateway_refund") !== 1
+        || strpos($flutterwave_source, "completed-offline") === false) {
+        throw new \RuntimeException('Flutterwave must retain the original payment reference, register the WPSS refund hook once, and require review for offline completion.');
+    }
+    $bootstrap_source = file_get_contents(__DIR__ . '/../gabata-wpss-extension.php');
+    if (strpos($bootstrap_source, 'class-gabata-flutterwave-gateway.php') === false
+        || strpos($bootstrap_source, 'FlutterwaveGateway') === false
+        || strpos($flutterwave_source, "settings['enabled']") === false) {
+        throw new \RuntimeException('Flutterwave must be registered for administrator configuration while remaining disabled until explicitly enabled with credentials.');
+    }
+
     echo "PASS: Paystack gateway, refund store, admin widget, reconciliation safeguards, and needs-attention recovery controls.\n";
 }
