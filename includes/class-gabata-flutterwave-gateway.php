@@ -437,6 +437,10 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
                 $order_ids[] = $id;
             }
         }
+        if (empty($order_ids)) {
+            wpss_log('Flutterwave refund event did not match a WPSS order. Reconciliation was deferred.', 'warning');
+            return false;
+        }
         $locked = array();
         try {
             foreach ($order_ids as $id) {
