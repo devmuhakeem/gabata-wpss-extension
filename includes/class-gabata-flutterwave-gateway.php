@@ -144,6 +144,61 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         );
     }
 
+    /**
+     * Fetch and validate a refund against the original verified payment.
+     * Flutterwave's generic "completed" means initiated/pending disbursement,
+     * not that the customer has received the funds.
+     */
+    public function verify_refund(string $refund_id, string $transaction_id, string $transaction_reference, int $amount_minor): array {
+        if ('' === $refund_id || !ctype_digit($refund_id) || (int)$refund_id <= 0
+            || '' === $transaction_id || !ctype_digit($transaction_id)
+            || '' === $transaction_reference || $amount_minor <= 0) {
+            return array('success' => false, 'error' => __('Invalid Flutterwave refund identity.', 'gabata-wpss-extensions'));
+        }
+        $response = $this->api_request('refunds/' . rawurlencode($refund_id), array(), 'GET');
+        if (is_wp_error($response)) return array('success' => false, 'error' => $response->get_error_message());
+        $data = is_array($response['data'] ?? null) ? $response['data'] : $response;
+        $returned_id = (string)($data['id'] ?? '');
+        $returned_transaction_id = (string)($data['transaction_id'] ?? $data['tx_id'] ?? '');
+        $returned_reference = (string)($data['flw_ref'] ?? $data['FlwRef'] ?? '');
+        $returned_amount = (float)($data['amount_refunded'] ?? $data['AmountRefunded'] ?? 0);
+        $returned_minor = (int)round($returned_amount * 100);
+        if (!ctype_digit($returned_id) || !hash_equals($refund_id, $returned_id)
+            || !ctype_digit($returned_transaction_id) || !hash_equals($transaction_id, $returned_transaction_id)
+            || '' === $returned_reference || !hash_equals($transaction_reference, $returned_reference)
+            || $returned_minor !== $amount_minor) {
+            return array('success' => false, 'error' => __('Flutterwave refund details did not match the stored refund ID, original transaction, reference and amount.', 'gabata-wpss-extensions'));
+        }
+        $provider_status = strtolower((string)($data['status'] ?? ''));
+        $status = $this->normalize_refund_status($provider_status);
+        if ('unknown' === $status) {
+            return array('success' => false, 'status' => 'needs-attention', 'error' => __('Flutterwave returned an unrecognized refund status. The refund remains unresolved.', 'gabata-wpss-extensions'));
+        }
+        return array(
+            'success' => true,
+            'refund_id' => $returned_id,
+            'transaction_id' => $returned_transaction_id,
+            'transaction_reference' => $returned_reference,
+            'amount_minor' => $returned_minor,
+            'provider_status' => $provider_status,
+            'status' => $status,
+        );
+    }
+
+    private function normalize_refund_status(string $status): string {
+        $status = strtolower(trim($status));
+        if (in_array($status, array('completed-bank-transfer', 'completed-momo', 'completed-mpgs', 'completed-offline', 'completed-preauth'), true)) {
+            return 'processed';
+        }
+        if (in_array($status, array('completed', 'processing', 'pending-momo', 'pending-bank-transfer', 'pending-mpgs', 'pending'), true)) {
+            return 'processing';
+        }
+        if (in_array($status, array('failed', 'rejected', 'cancelled', 'canceled'), true)) {
+            return 'failed';
+        }
+        return 'unknown';
+    }
+
     public function process_refund(string $transaction_id, ?float $amount = null, string $reason = ''): array {
         // Fail closed until the persistent refund ledger, provider refund
         // verification, webhook lifecycle, and WPSS reconciliation are added.
