@@ -61,3 +61,13 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 * Make CI derive the artifact name from the plugin version to prevent stale, hard-coded package labels.
 * Protect processed refunds from delayed failed webhook events while allowing a later processed event to resolve an earlier failed state.
 * Update the staging verification record and release checklist after the completed v0.2.8 refund lifecycle tests.
+
+== v0.2.10 callback diagnostics ==
+* The Paystack settings screen displays read-only diagnostics for the effective WordPress Home URL and Site URL, current request host, WP_HOME/WP_SITEURL constant status, permalink mode, callback source, and generated callback URL.
+* Callback generation uses the WP Sell Services callback helper when available. The extension does not hardcode a website domain, change WordPress URL settings, or override webhook routing.
+* Each installation must configure the generated callback URL and required webhook events in that website's own Paystack dashboard.
+* Diagnostics are informational. Mapped domains, reverse proxies, and multisite configurations should be checked against the site's intended public URL.
+
+== Release readiness ==
+* Version 0.2.10 has passed repository automated checks and documented staging validation.
+* Production deployment and live-mode use are separate decisions. Confirm the production site's URL configuration, matching Paystack webhook, live credentials, backup, rollback plan, and controlled verification before enabling live payments.
