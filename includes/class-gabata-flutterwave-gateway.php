@@ -1,8 +1,6 @@
 <?php
 /**
  * Flutterwave gateway implementation for WP Sell Services 2.1.0.
- * Intentionally not registered by the extension bootstrap until refund
- * reconciliation and the full automated test suite are complete.
  *
  * @package GABATA\WPSS\Gateways
  */
