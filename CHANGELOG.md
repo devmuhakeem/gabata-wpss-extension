@@ -1,3 +1,8 @@
+## 0.2.10
+- Add read-only Paystack callback diagnostics for the effective Home URL, Site URL, current request host, URL constants, permalink mode, callback source, and generated callback URL.
+- Keep callback generation delegated to the WP Sell Services callback helper when available; do not hardcode a domain, change WordPress URLs, or alter webhook routing.
+- Document portable per-site callback configuration and clarify that production/live-mode verification remains a separate release gate.
+
 ## 0.2.9
 - Align plugin header, stable tag, project documentation, and CI installable-package naming.
 - Derive the ZIP filename and uploaded artifact name from the plugin header version instead of a stale hard-coded version.
