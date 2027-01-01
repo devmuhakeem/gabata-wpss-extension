@@ -33,6 +33,7 @@ jobs:
           php -l gabata-wpss-extension.php
           php -l includes/class-gabata-paystack-gateway.php
           php -l includes/class-gabata-flutterwave-gateway.php
+          php -l includes/class-gabata-flutterwave-refund-store.php
           php -l includes/class-gabata-paystack-refund-store.php
           php -l includes/class-gabata-paystack-refund-admin.php
           php -l tests/contract-smoke.php
