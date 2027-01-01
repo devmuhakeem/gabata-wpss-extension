@@ -109,10 +109,10 @@ final class FlutterwaveRefundStore {
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM " . self::table() . "
              WHERE transaction_id = %s AND environment = %s
-             AND flutterwave_refund_id = '' AND flutterwave_ref = ''
+             AND flutterwave_refund_id = '' AND flutterwave_ref = %s
              AND amount_minor = %d AND status = 'initiating'
              ORDER BY id DESC LIMIT 2",
-            $transaction_id, $environment, $amount_minor
+            $transaction_id, $environment, $provider_ref, $amount_minor
         ), ARRAY_A);
         if (!is_array($rows) || !empty($wpdb->last_error)) return false;
         if (1 !== count($rows)) return null;
@@ -138,7 +138,7 @@ final class FlutterwaveRefundStore {
             'transaction_reference' => (string)$data['transaction_reference'],
             'refund_reference' => (string)$data['refund_reference'],
             'flutterwave_refund_id' => '',
-            'flutterwave_ref' => '',
+            'flutterwave_ref' => (string)($data['flutterwave_ref'] ?? ''),
             'wpss_order_id' => max(0, (int)($data['wpss_order_id'] ?? 0)),
             'amount_minor' => (int)$data['amount_minor'],
             'currency' => 'NGN',
