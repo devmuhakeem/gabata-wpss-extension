@@ -43,8 +43,6 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         add_action('admin_init', array($this, 'register_settings'));
         add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
         add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
-        add_filter('wpss_pre_process_gateway_refund', array($this, 'capture_refund_order_context'), 1, 4);
-        add_action('wpss_order_refund_processed', array($this, 'record_wpss_refund_order'), 10, 3);
         add_action('wpss_payment_callback_flutterwave', array($this, 'handle_webhook_callback'));
         add_action('template_redirect', array($this, 'handle_return'), 1);
     }
