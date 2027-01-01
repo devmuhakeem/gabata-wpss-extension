@@ -293,6 +293,15 @@ namespace {
         throw new \RuntimeException('CI workflow contains a stale hard-coded plugin package version.');
     }
 
+    $flutterwave_store = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveRefundStore::class);
+    foreach (array('install', 'maybe_install', 'acquire_transaction_lock', 'release_transaction_lock', 'find_by_reference', 'find_by_provider_id', 'find_active', 'processed_total_minor', 'create', 'update', 'bind_wpss_order') as $method) {
+        if (!$flutterwave_store->hasMethod($method)) throw new \RuntimeException('Missing Flutterwave refund-store method: ' . $method);
+    }
+    $flutterwave_store_source = file_get_contents(__DIR__ . '/../includes/class-gabata-flutterwave-refund-store.php');
+    foreach (array('gabata_flutterwave_refunds', 'environment_refund', 'flutterwave_refund_id', "status = 'processed'", 'GET_LOCK', 'RELEASE_LOCK') as $required) {
+        if (strpos($flutterwave_store_source, $required) === false) throw new \RuntimeException('Flutterwave refund ledger is missing a persistence or idempotency safeguard: ' . $required);
+    }
+
     $flutterwave = new \ReflectionClass(\GABATA\WPSS\Gateways\FlutterwaveGateway::class);
     if (!$flutterwave->isInstantiable()) throw new \RuntimeException('Flutterwave gateway is not instantiable.');
     foreach (array('init', 'create_payment', 'process_payment', 'process_refund', 'handle_webhook', 'rest_create_intent', 'rest_confirm_payment', 'handle_webhook_callback') as $method) {
