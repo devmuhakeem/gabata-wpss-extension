@@ -17,6 +17,8 @@ use WP_REST_Response;
 
 defined('ABSPATH') || exit;
 
+require_once __DIR__ . '/class-gabata-flutterwave-refund-store.php';
+
 final class FlutterwaveGateway extends AbstractPaymentGateway {
     private const ID = 'flutterwave';
     private const OPTION = 'wpss_flutterwave_settings';
@@ -36,6 +38,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     public function supports_currency(string $currency): bool { return 'NGN' === strtoupper($currency); }
 
     public function init(): void {
+        FlutterwaveRefundStore::maybe_install();
         add_action('admin_init', array($this, 'register_settings'));
         add_action('wpss_payment_callback_flutterwave', array($this, 'handle_webhook_callback'));
         add_action('template_redirect', array($this, 'handle_return'), 1);
