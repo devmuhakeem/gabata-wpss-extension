@@ -1,19 +1,19 @@
 === GABATA – WP Sell Services Extensions ===
 Contributors: gabata
-Tags: wp-sell-services, paystack, payments
+Tags: wp-sell-services, paystack, flutterwave, payments
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 0.2.10
+Stable tag: 0.3.0
 License: GPL-2.0-or-later
 
-A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack hosted checkout through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
+A separate add-on for WP Sell Services 2.1.0. Adds Paystack and Flutterwave V4 hosted payment integrations through the public wpss_payment_gateways filter. It does not modify WP Sell Services core.
 
 == Requirements ==
 * WordPress 6.9 or compatible.
 * PHP 8.1 or newer.
 * WP Sell Services 2.1.0 or compatible.
-* Paystack merchant account and API keys.
+* Paystack merchant account and API keys.\n* Flutterwave V4 merchant account with environment-specific Client ID, Client Secret, and webhook secret hash.
 
 == Initial Paystack scope ==
 * NGN transactions only.
@@ -27,10 +27,10 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 == Setup ==
 1. Activate WP Sell Services 2.1.0.
 2. Upload and activate this extension.
-3. Open WP Sell Services → Settings → Payments and configure Paystack.
-4. Start with Test mode and a Paystack test secret key.
-5. Add the displayed webhook URL in Paystack and subscribe to charge.success and refund.pending, refund.processing, refund.needs-attention, refund.failed, and refund.processed.
-6. Complete docs/PHASE-1-TESTING.md before switching to live credentials.
+3. Open WP Sell Services → Settings → Payments and configure Paystack and/or Flutterwave V4.\n4. For Flutterwave, start with V4 sandbox credentials and register the displayed V4 webhook URL in the matching sandbox environment.
+5. Start with Test mode and a Paystack test secret key or Flutterwave V4 sandbox credentials.
+6. Add the displayed webhook URL in Paystack and subscribe to charge.success and refund.pending, refund.processing, refund.needs-attention, refund.failed, and refund.processed. For Flutterwave, use the V4 webhook signature configuration.
+7. Complete docs/PHASE-1-TESTING.md before switching to live credentials.
 
 == Security notes ==
 * Secret keys are stored in a WordPress option and are never printed back into the settings form.
@@ -71,3 +71,19 @@ A separate add-on for WP Sell Services 2.1.0. The initial release adds Paystack 
 == Release readiness ==
 * Version 0.2.10 has passed repository automated checks and documented staging validation.
 * Production deployment and live-mode use are separate decisions. Confirm the production site's URL configuration, matching Paystack webhook, live credentials, backup, rollback plan, and controlled verification before enabling live payments.
+
+
+== Flutterwave V4 ==
+* Uses Flutterwave V4 OAuth 2.0 Client ID and Client Secret credentials; V3 Secret Key authentication and V3 endpoints are not used.
+* Uses the V4 Orchestration Direct Charge endpoint to create a hosted redirect checkout session. GABATA does not collect or store card details.
+* Sandbox API base: https://developersandbox-api.flutterwave.com/ . Production API base: https://f4bexperience.flutterwave.com/ .
+* OAuth access tokens are cached server-side and refreshed before their ten-minute expiry.
+* V4 charge records are fetched and verified server-side before WPSS settlement. Redirect and webhook payloads alone are never treated as proof of payment.
+* V4 webhooks are validated using the Flutterwave-Signature HMAC-SHA256 header and the environment-specific webhook secret hash.
+* Refund requests use the V4 refunds endpoint, an idempotency key, and a persistent GABATA refund ledger. WPSS is updated only after the provider reports a final successful refund state.
+* The Encryption Key is stored as an optional environment-specific setting for future direct-card capabilities. It is not required by the hosted redirect flow currently implemented.
+* The gateway starts disabled and in sandbox mode. Live credentials must only be enabled after staging validation and explicit administrator configuration.
+
+== v0.3.0 development status ==
+* Flutterwave V4 implementation is under staging validation. Do not use this development build for production payments until the documented staging tests pass.
+* Paystack remains the previously validated gateway and its implementation is unchanged by the Flutterwave V4 branch.
