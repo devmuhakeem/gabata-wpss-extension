@@ -34,11 +34,16 @@ jobs:
           php -l includes/class-gabata-paystack-gateway.php
           php -l includes/class-gabata-paystack-refund-store.php
           php -l includes/class-gabata-paystack-refund-admin.php
+          php -l includes/class-gabata-flutterwave-refund-store.php
+          php -l includes/class-gabata-flutterwave-v4-gateway.php
           php -l tests/contract-smoke.php
+          php -l tests/flutterwave-v4-contract.php
           php -l tests/automatic-refund-runtime.php
       - name: Run WPSS gateway contract smoke test
         working-directory: source
-        run: php tests/contract-smoke.php
+        run: |
+          php tests/contract-smoke.php
+          php tests/flutterwave-v4-contract.php
       - name: Run automatic refund runtime tests
         working-directory: source
         run: php tests/automatic-refund-runtime.php
