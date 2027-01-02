@@ -41,9 +41,10 @@ jobs:
           php -l tests/automatic-refund-runtime.php
       - name: Run WPSS gateway contract smoke test
         working-directory: source
-        run: |
-          php tests/contract-smoke.php
-          php tests/flutterwave-v4-contract.php
+        run: php tests/contract-smoke.php
+      - name: Run Flutterwave V4 contract smoke test
+        working-directory: source
+        run: php tests/flutterwave-v4-contract.php
       - name: Run automatic refund runtime tests
         working-directory: source
         run: php tests/automatic-refund-runtime.php
