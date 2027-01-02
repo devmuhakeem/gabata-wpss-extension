@@ -139,7 +139,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         if ('' === $client_id || '' === $client_secret) {
             return new WP_Error('flutterwave_v4_missing_credentials', __('Flutterwave V4 Client ID and Client Secret are required.', 'gabata-wpss-extensions'));
         }
-        $cache_key = 'gabata_flw_v4_token_' . substr(hash('sha256', $this->environment() . '|' . $client_id), 0, 24);
+        $cache_key = 'gabata_flw_v4_token_' . substr(hash('sha256', $this->environment() . '|' . $client_id . '|' . hash('sha256', $client_secret)), 0, 24);
         $cached = get_transient($cache_key);
         if (is_string($cached) && '' !== $cached) return $cached;
 
@@ -484,7 +484,22 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         if (!preg_match('/^rfd_[A-Za-z0-9_-]+$/', $provider_id)) return array('success' => false, 'error' => __('Flutterwave V4 refund event is missing a valid refund ID.', 'gabata-wpss-extensions'));
         $stored = FlutterwaveRefundStore::find_by_provider_id($provider_id, $environment);
         if (false === $stored) return array('success' => false, 'retryable' => true, 'error' => __('Could not query the GABATA refund ledger. Retry this webhook.', 'gabata-wpss-extensions'));
-        if (!is_array($stored)) return array('success' => false, 'retryable' => true, 'error' => __('No matching GABATA refund attempt was found. WPSS was not changed.', 'gabata-wpss-extensions'));
+        if (!is_array($stored)) {
+            // Recover an initiation whose HTTP response was lost: require one
+            // unique pending local attempt matching both charge and amount.
+            $event_charge_id = (string)($data['charge_id'] ?? '');
+            $event_amount_minor = (int)round((float)($data['amount_refunded'] ?? $data['amount'] ?? 0) * 100);
+            if (preg_match('/^chg_[A-Za-z0-9_-]+$/', $event_charge_id) && $event_amount_minor > 0) {
+                $stored = FlutterwaveRefundStore::find_unbound_attempt(
+                    $event_charge_id,
+                    $environment,
+                    $event_charge_id,
+                    $event_amount_minor
+                );
+            }
+        }
+        if (false === $stored) return array('success' => false, 'retryable' => true, 'error' => __('Could not reconcile the unbound refund attempt. Retry this webhook.', 'gabata-wpss-extensions'));
+        if (!is_array($stored)) return array('success' => false, 'retryable' => true, 'error' => __('No unique GABATA refund attempt matched this event. WPSS was not changed.', 'gabata-wpss-extensions'));
         $charge_id = (string)$stored['transaction_id'];
         if (!FlutterwaveRefundStore::acquire_transaction_lock($charge_id, $environment)) return array('success' => false, 'retryable' => true, 'error' => __('This refund is currently being reconciled. Retry the webhook.', 'gabata-wpss-extensions'));
         try {
