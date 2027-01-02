@@ -7,11 +7,11 @@
  * @package GABATA\\WPSS\\Gateways
  */
 declare(strict_types=1);
-namespace GABATA\\WPSS\\Gateways;
+namespace GABATA\WPSS\Gateways;
 
-use WPSellServices\\Checkout\\CheckoutIntent;
-use WPSellServices\\Checkout\\CheckoutIntentService;
-use WPSellServices\\Integrations\\Gateways\\AbstractPaymentGateway;
+use WPSellServices\Checkout\CheckoutIntent;
+use WPSellServices\Checkout\CheckoutIntentService;
+use WPSellServices\Integrations\Gateways\AbstractPaymentGateway;
 use WP_Error;
 use WP_REST_Response;
 
@@ -537,7 +537,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
             }
             do_action('wpss_gateway_refund_received', self::ID, $transaction_id, $amount, $context);
             return true;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             if (function_exists('wpss_log')) wpss_log('Flutterwave V4 refund reconciliation failed: ' . $e->getMessage(), 'error');
             return false;
         } finally {
