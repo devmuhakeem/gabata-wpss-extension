@@ -44,7 +44,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
     public function is_enabled(): bool {
         return !empty($this->settings['enabled'])
             && '' !== $this->client_id()
-            && '' !== $this->client_secret();
+            && '' !== $this->client_secret()\n            && '' !== $this->webhook_secret_hash();
     }
 
     public function init(): void {
