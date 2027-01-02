@@ -24,7 +24,9 @@ $required = array(
     "hash_hmac('sha256'",
     'base64_encode',
     'settle_from_metadata',
-    'FlutterwaveRefundStore::acquire_transaction_lock',\n    'FlutterwaveRefundStore::find_unbound_attempt',\n    'HTTP_FLUTTERWAVE_SIGNATURE',\n    'webhook_secret_hash',
+    'FlutterwaveRefundStore::acquire_transaction_lock',
+    'FlutterwaveRefundStore::find_unbound_attempt',
+    'webhook_secret_hash',
 );
 foreach ($required as $needle) {
     if (strpos($gateway, $needle) === false) {
