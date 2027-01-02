@@ -19,6 +19,7 @@ require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-flutterwave-refund-st
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-admin.php';
 \GABATA\WPSS\Gateways\PaystackRefundAdmin::init();
 register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRefundStore', 'install' ) );
+register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\FlutterwaveRefundStore', 'install' ) );
 
 /**
  * Register before WP Sell Services builds its gateway list, but defer class
@@ -48,7 +49,7 @@ add_action( 'plugins_loaded', static function (): void {
         $gateway->init();
         $gateways['paystack'] = $gateway;
 
-        $flutterwave = new \\GABATA\\WPSS\\Gateways\\FlutterwaveGateway();
+        $flutterwave = new \GABATA\WPSS\Gateways\FlutterwaveGateway();
         $flutterwave->init();
         $gateways['flutterwave'] = $flutterwave;
 
