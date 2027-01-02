@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: GABATA – WP Sell Services Extensions
- * Description: Additional payment integrations for WP Sell Services, beginning with Paystack.
- * Version: 0.2.10
+ * Description: Paystack and Flutterwave V4 payment integrations for WP Sell Services.
+ * Version: 0.3.0
  * Requires at least: 6.9
  * Requires PHP: 8.1
  * Author: GABATA
@@ -10,14 +10,16 @@
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'GABATA_WPSS_EXT_VERSION', '0.2.10' );
+define( 'GABATA_WPSS_EXT_VERSION', '0.3.0' );
 define( 'GABATA_WPSS_EXT_FILE', __FILE__ );
 define( 'GABATA_WPSS_EXT_PATH', plugin_dir_path( __FILE__ ) );
 
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-store.php';
+require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-flutterwave-refund-store.php';
 require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-refund-admin.php';
 \GABATA\WPSS\Gateways\PaystackRefundAdmin::init();
 register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\PaystackRefundStore', 'install' ) );
+register_activation_hook( __FILE__, array( '\\GABATA\\WPSS\\Gateways\\FlutterwaveRefundStore', 'install' ) );
 
 /**
  * Register before WP Sell Services builds its gateway list, but defer class
@@ -41,10 +43,15 @@ add_action( 'plugins_loaded', static function (): void {
         }
 
         require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-paystack-gateway.php';
+        require_once GABATA_WPSS_EXT_PATH . 'includes/class-gabata-flutterwave-v4-gateway.php';
 
         $gateway = new \GABATA\WPSS\Gateways\PaystackGateway();
         $gateway->init();
         $gateways['paystack'] = $gateway;
+
+        $flutterwave = new \GABATA\WPSS\Gateways\FlutterwaveGateway();
+        $flutterwave->init();
+        $gateways['flutterwave'] = $flutterwave;
 
         return $gateways;
     }, 20 );
