@@ -118,7 +118,7 @@ final class FlutterwaveGateway extends AbstractPaymentGateway {
         $callback = function_exists('wpss_get_payment_callback_url')
             ? wpss_get_payment_callback_url(self::ID)
             : add_query_arg(array('wpss_payment_callback' => 1, 'wpss_gateway' => self::ID), home_url('/'));
-        echo '<tr><th>' . esc_html__('V4 webhook URL', 'gabata-wpss-extensions') . '</th><td><code>' . esc_html($callback) . '</code><p class="description">' . esc_html__('Register this URL in the matching Flutterwave V4 environment. Configure the V4 webhook secret hash below; V3 verif-hash is not used.', 'gabata-wpss-extensions') . '</p></td></tr>';
+        echo '<tr><th>' . esc_html__('V4 webhook URL', 'gabata-wpss-extensions') . '</th><td><code>' . esc_html($callback) . '</code><p class="description">' . esc_html__('Register this URL in the matching Flutterwave V4 environment. Configure the V4 webhook secret hash below.', 'gabata-wpss-extensions') . '</p></td></tr>';
         echo '<tr><th>' . esc_html__('API version', 'gabata-wpss-extensions') . '</th><td><strong>Flutterwave V4</strong><p class="description">' . esc_html__('Uses OAuth 2.0 Client ID and Client Secret. The access token is cached server-side and refreshed before expiry. The Encryption Key is retained for future direct-card features; this hosted redirect flow does not collect or store card details on this site.', 'gabata-wpss-extensions') . '</p></td></tr>';
         echo '</tbody></table>';
     }
